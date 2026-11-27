@@ -43,7 +43,12 @@ All notable changes to LinguaFlow are documented here. This project adheres to
   Guides that are a single block (older library items, AI-generated text) keep
   the previous top-of-card display. Lines are joined with `\n`, never spaces —
   Japanese IME treats Space as candidate confirm and froze the cursor between
-  sentences.
+  sentences. The song's romaji is now hand-verified (word gaps, particles as
+  pronounced) instead of machine-assembled, and `kanaToRomaji` no longer turns
+  いっしょ into "ishsho" or チェック into "chiekku". The built-in pack is
+  versioned by a content fingerprint: the old "same line count means up to
+  date" check left users on stale lyrics after an edit. Typing a wrong space
+  now keeps the target character visible instead of blanking it.
 - **Pathmora sentence practice hand-off** (unreleased): `?reader_practice=<uuid>` on the
   online origin renders a standalone rewrite / re-rewrite exercise backed by the
   Pathmora account API, with self-assessment and review-task routing.

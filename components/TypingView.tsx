@@ -963,12 +963,15 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
         runStatus = null;
         runStart = idx + 1;
         const wrongChar = inputValue[visibleCharIdx] ?? text[idx];
+        // 打错的是空白 / 零宽字符时保留原字：否则原字位置被替换成一片空白，
+        // 看起来就像「字没了」（日语输入法按空格是在确认候选词，很容易打出这种错字）
+        const wrongIsBlank = wrongChar.length === 0 || /^[\s\u0000-\u001F\u200B-\u200F\uFEFF]$/.test(wrongChar);
         nodes.push(
           <span
             key={`s${segIdx}-w-${offset + idx}`}
             className="text-red-400 underline decoration-red-500/70 decoration-wavy underline-offset-4"
           >
-            {wrongChar === ' ' ? '\u00A0' : wrongChar}
+            {wrongIsBlank ? (text[idx] === ' ' ? '\u00A0' : text[idx]) : wrongChar}
           </span>
         );
       } else if (runStatus !== status) {

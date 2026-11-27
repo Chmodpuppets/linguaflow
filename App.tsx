@@ -206,11 +206,13 @@ const App: React.FC = () => {
     setActiveBook(null);
     setTypingInitialKana(task.target === 'kana' ? DEFAULT_KANA_DRILL_ID : null);
 
-    // 内置歌曲任务：取本地包（没装过就现构一个，零 AI / 零 Key），歌词直接塞进打字练习
+    // 内置歌曲任务：**直接用代码里的最新版**，不读本地包——本地包可能还是旧歌词
+    // （seed 是否换新由 ensureBuiltInSongPacks 的内容指纹决定，但打字内容不该赌它）
     if (task.target === 'song') {
-      const pack = getSongPack(task.contentId || BUILTIN_SONG_ID) || buildBuiltInSongPack();
+      const songId = task.contentId || BUILTIN_SONG_ID;
+      const pack = songId === BUILTIN_SONG_ID ? buildBuiltInSongPack() : (getSongPack(songId) || buildBuiltInSongPack());
       setTypingInitialData(buildSongTypingContent(pack));
-      // 顺手把内置包装进歌库，用户之后能在「歌曲跟打」里找到它
+      // 顺手把内置包装进歌库（内容有变会自动换成新版），用户之后能在「歌曲跟打」里找到它
       void ensureBuiltInSongPacks(Language.Japanese);
     }
 

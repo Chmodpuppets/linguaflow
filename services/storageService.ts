@@ -1375,17 +1375,20 @@ export const saveSongPack = (pack: SongPack): SongPack[] => {
 
 /**
  * 首次进入日语歌库时自动装入内置曲目（幂等）。
- * 内置包按稳定 id 识别，歌词行数（版本信号）变了才重建，
+ * 内置包按稳定 id 识别，内容指纹（版本信号）变了才重建，
  * 不会覆盖用户自己导入的歌曲，也不会动其它语言。
  */
 export const ensureBuiltInSongPacks = async (language: Language): Promise<void> => {
     if (language !== Language.Japanese) return;
     try {
-        const { BUILTIN_SONG_ID, BUILTIN_SONG_TOTAL_LINES, buildBuiltInSongPack } =
+        // 版本信号是内容指纹而不是行数：只比行数时「改了歌词但行数没变」的旧包永远不换
+        //（2026-11-27：带句间空格的旧歌词就是这样一直读到，用户以为空格 bug 没修）
+        const { BUILTIN_SONG_ID, songPackFingerprint, buildBuiltInSongPack } =
             await import('../data/builtInSongs');
         const existing = getSongPacks().find((p) => p.id === BUILTIN_SONG_ID);
-        if (existing && existing.lines.length === BUILTIN_SONG_TOTAL_LINES) return;
-        saveSongPack(buildBuiltInSongPack());
+        const fresh = buildBuiltInSongPack();
+        if (existing && songPackFingerprint(existing) === songPackFingerprint(fresh)) return;
+        saveSongPack(fresh);
     } catch {
         // seed 失败不阻塞歌库（用户仍可自己导入）
     }

@@ -57,15 +57,7 @@ const SINGLE: Record<string, string> = {
   'ァ': 'a', 'ィ': 'i', 'ゥ': 'u', 'ェ': 'e', 'ォ': 'o',
   'ゃ': 'ya', 'ゅ': 'yu', 'ょ': 'yo',
   'ャ': 'ya', 'ュ': 'yu', 'ョ': 'yo',
-  // 外来语音节（片假名，常见）
-  'ヴ': 'v', 'ファ': 'fa', 'フィ': 'fi', 'フェ': 'fe', 'フォ': 'fo',
-  'ヴァ': 'va', 'ヴィ': 'vi', 'ヴェ': 've', 'ヴォ': 'vo', 'ヴュ': 'vyu',
-  'シェ': 'she', 'ジェ': 'je', 'チェ': 'che',
-  'ツァ': 'tsa', 'ツィ': 'tsi', 'ツェ': 'tse', 'ツォ': 'tso',
-  'ティ': 'ti', 'トゥ': 'tu', 'ディ': 'di', 'ドゥ': 'du',
-  'ウィ': 'wi', 'ウェ': 'we', 'ウォ': 'wo',
-  'クァ': 'kwa', 'クィ': 'kwi', 'クェ': 'kwe', 'クォ': 'kwo',
-  'グァ': 'gwa', 'グィ': 'gwi', 'グェ': 'gwe', 'グォ': 'gwo',
+  'ヴ': 'v',
 };
 
 // 两字符拗音组合（平假名 + 片假名）
@@ -97,15 +89,43 @@ const YOON: Record<string, string> = {
   'リャ': 'rya', 'リュ': 'ryu', 'リョ': 'ryo',
 };
 
+// 外来语音节（平假名 + 片假名）。都是两个字符的 key，必须放在这张「两字符组合」表里——
+// 之前写在 SINGLE（单字表）里，逐字符查找永远命中不了（チェック 拼成 chiekku）。
+const FOREIGN: Record<string, string> = {
+  'ファ': 'fa', 'フィ': 'fi', 'フェ': 'fe', 'フォ': 'fo',
+  'ふぁ': 'fa', 'ふぃ': 'fi', 'ふぇ': 'fe', 'ふぉ': 'fo',
+  'ヴァ': 'va', 'ヴィ': 'vi', 'ヴェ': 've', 'ヴォ': 'vo', 'ヴュ': 'vyu',
+  'ゔぁ': 'va', 'ゔぃ': 'vi', 'ゔぇ': 've', 'ゔぉ': 'vo', 'ゔゅ': 'vyu',
+  'シェ': 'she', 'ジェ': 'je', 'チェ': 'che',
+  'しぇ': 'she', 'じぇ': 'je', 'ちぇ': 'che',
+  'ツァ': 'tsa', 'ツィ': 'tsi', 'ツェ': 'tse', 'ツォ': 'tso',
+  'つぁ': 'tsa', 'つぃ': 'tsi', 'つぇ': 'tse', 'つぉ': 'tso',
+  'ティ': 'ti', 'トゥ': 'tu', 'ディ': 'di', 'ドゥ': 'du',
+  'てぃ': 'ti', 'とぅ': 'tu', 'でぃ': 'di', 'どぅ': 'du',
+  'ウィ': 'wi', 'ウェ': 'we', 'ウォ': 'wo',
+  'うぃ': 'wi', 'うぇ': 'we', 'うぉ': 'wo',
+  'クァ': 'kwa', 'クィ': 'kwi', 'クェ': 'kwe', 'クォ': 'kwo',
+  'くぁ': 'kwa', 'くぃ': 'kwi', 'くぇ': 'kwe', 'くぉ': 'kwo',
+  'グァ': 'gwa', 'グィ': 'gwi', 'グェ': 'gwe', 'グォ': 'gwo',
+  'ぐぁ': 'gwa', 'ぐぃ': 'gwi', 'ぐぇ': 'gwe', 'ぐぉ': 'gwo',
+};
+
 const SOKUON = new Set(['っ', 'ッ']);
 const CHOON = 'ー';
 
 const VOWELS = new Set(['a', 'e', 'i', 'o', 'u']);
 
-/** 取 romaji 开头的辅音簇，如 'chi'→'ch'、'tsu'→'ts'、'ka'→'k'、'n'→'n'。 */
+/**
+ * 取 romaji 开头的辅音簇，如 'ka'→'k'、'ji'→'j'。
+ * 促音双写专用：ち / し / つ 行的促音辅音是 c / s / t（cchi / sshi / ttsu），
+ * 不是 ch / sh / ts —— 否则 いっしょ 会拼成 ishsho、チェック 拼成 chchekku。
+ */
 function firstConsonant(rom: string): string {
   if (!rom) return '';
-  const m = rom.match(/^[^aeiou]+/);
+  if (/^shi|^sh[y]/.test(rom)) return 's';
+  if (/^chi|^ch[y|e]/.test(rom)) return 'c';
+  if (/^ts/.test(rom)) return 't';
+  const m = rom.match(/^[^aeiouy]/);
   return m ? m[0] : '';
 }
 
@@ -143,6 +163,14 @@ export function kanaToRomaji(text: string): string {
     if (c === CHOON) {
       if (lastVowelChar) out += lastVowelChar;
       else out += '-';
+      continue;
+    }
+
+    // 外来语组合（ファ / チェ 等，两字符）——要先于拗音和单字判断
+    if (nxt && FOREIGN[c + nxt]) {
+      out += FOREIGN[c + nxt];
+      lastVowelChar = lastVowel(FOREIGN[c + nxt]);
+      i++;
       continue;
     }
 
