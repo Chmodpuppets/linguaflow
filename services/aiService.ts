@@ -13,6 +13,7 @@ import {
 import { fetchTtsFromServer, pushTtsToServer } from './ttsServerCache';
 import { SERVER_BASE, authHeaders, isServerReady } from './serverBridge';
 import { pickLocalTasks } from '../data/dailyTasks';
+import { BUILTIN_SONG_ID } from '../data/builtInSongs';
 import { logChat } from './chatLogService';
 import { moderate } from './moderationService';
 import { assertAiAllowed } from './aiConsent';
@@ -525,7 +526,7 @@ const sanitizeTasks = (arr: any[]): DailyTask[] => {
     if (star < 1 || star > 5) continue;
     if (typeof t.title !== 'string' || !t.title.trim()) continue;
     const durationMin = Math.max(3, Math.round(Number(t.durationMin) || 10));
-    const target = t.target === 'kana' || t.target === 'starter_vocab' ? t.target : undefined;
+    const target = t.target === 'kana' || t.target === 'starter_vocab' || t.target === 'song' ? t.target : undefined;
     out.push({
       module: t.module as DailyTask['module'],
       star: star as DailyTask['star'],
@@ -535,6 +536,7 @@ const sanitizeTasks = (arr: any[]): DailyTask[] => {
       detail: typeof t.detail === 'string' ? t.detail : '',
       id: `ai-${t.module}-${star}-${Date.now()}-${out.length}`,
       ...(target ? { target } : {}),
+      ...(target === 'song' ? { contentId: BUILTIN_SONG_ID } : {}),
     });
   }
   return out;
@@ -547,7 +549,7 @@ const sanitizeTasks = (arr: any[]): DailyTask[] => {
  */
 export const reconcileDailyTasks = (
   tasks: DailyTask[],
-  ctx: { vocabCount: number; hasScript: boolean; hasStarterVocab: boolean }
+  ctx: { vocabCount: number; hasScript: boolean; hasStarterVocab: boolean; hasBuiltInSong: boolean }
 ): DailyTask[] =>
   tasks.map((t) => {
     // 词库为空：词汇任务不能再叫「复习 / 闪卡」，改指向「导入起步词」
@@ -559,6 +561,18 @@ export const reconcileDailyTasks = (
         detail: ctx.hasStarterVocab
           ? '一键导入内置 A1 高频词，完成第一次闪卡复习。'
           : '该语言暂无内置起步词，先手动添加几个生词再开始复习。',
+      };
+    }
+    // 日语 + 内置歌曲：提到「歌 / 歌词 / 跟打 / song / 绝对ルール」的打字任务
+    // 直接落到内置曲目，点「开始」就能打字，不再让 AI 编一段不存在的歌词
+    if (t.module === 'typing' && ctx.hasBuiltInSong &&
+        /歌|歌詞|歌词|跟打|song|lyrics|絶対ルール|绝对规则/i.test(`${t.title}${t.detail}`)) {
+      return {
+        ...t,
+        target: 'song' as const,
+        contentId: BUILTIN_SONG_ID,
+        title: '跟打《あなたと私の絶対ルール》',
+        detail: '内置日文歌词逐句跟打，带中文译文和罗马音，零 AI、离线可练。',
       };
     }
     // 有字形包的语言：假名/五十音类打字任务直达静态专项关卡
@@ -584,20 +598,22 @@ export const generateDailyTasks = async (user: UserProfile): Promise<DailyTask[]
   try { vocabCount = getVocabularyCount(user.learningLanguage); } catch { /* storage 不可用时按空词库处理 */ }
   const hasScript = !!getScriptPackForLanguage(user.learningLanguage);
   const hasStarterVocab = getStarterVocab(user.learningLanguage).length > 0;
-  const ctx = { vocabCount, hasScript, hasStarterVocab };
+  const hasBuiltInSong = user.learningLanguage === Language.Japanese;
+  const ctx = { vocabCount, hasScript, hasStarterVocab, hasBuiltInSong };
   const reconcile = (list: DailyTask[]) => reconcileDailyTasks(list, ctx);
 
   const system = `你是 LinguaFlow 的学习任务规划器。根据学生的 CEFR 等级、薄弱点与目标，生成今日 3 个练习任务：1 个轻量（5-10 分钟）、1 个中等（15-20 分钟）、1 个重度（25-45 分钟）。
 只输出 JSON 数组，不要任何解释或代码块标记，格式：
 [{"module":"vocabulary|typing|writing|errorbook","star":1,"durationMin":5,"xp":10,"title":"任务标题","detail":"一句话说明","target":"可选"}]
 规则：module 只能四选一（vocabulary/typing/writing/errorbook）；star 对应难度时长 1=5min、2=10min、3=15-20min、4=30min、5=45min+；xp 大致为 durationMin 的 1-2 倍；三个任务的 module 尽量不同。
-target 只有两种合法值："kana"（五十音/假名打字专项）、"starter_vocab"（词库为空时从零导入起步词）。没有合适落点时省略该字段。`;
+target 合法值："kana"（五十音/假名打字专项）、"starter_vocab"（词库为空时从零导入起步词）、"song"（日语内置歌曲跟打）。没有合适落点时省略该字段。`;
 
   const prompt = `学生正在学 ${user.learningLanguage}，当前 CEFR ${cefr}。薄弱点：${weak.length ? weak.join('、') : '暂无记录'}。目标：${goals.length ? goals.join('、') : '通用提升'}。
 当前可用内容（必须严格遵守，不要推荐不存在的内容）：
 - 词库现有 ${vocabCount} 个词条。${vocabCount === 0 ? '词库是空的，禁止出「复习/闪卡/拼写已有词」类任务；词汇任务只能写「导入并认识 A1 起步词」这种从零开始的动作，并标记 target:"starter_vocab"。' : '可以出复习/闪卡类词汇任务。'}
 - 该语言${hasScript ? '有' : '没有'}内置的假名/字形打字专项内容。${hasScript ? '可以出五十音打字任务，并标记 target:"kana"。' : '禁止出五十音/假名/かな 相关任务。'}
 - 该语言${hasStarterVocab ? '有' : '没有'}内置 A1 起步词可一键导入。
+- ${hasBuiltInSong ? '有内置日文歌曲《あなたと私の絶対ルール》可跟打。日语学习者适合出一条「歌曲跟打」打字任务，标记 target:"song"。' : '没有内置歌曲，禁止出歌曲跟打任务。'}
 请生成今日 3 个任务。`;
 
   try {
@@ -605,10 +621,10 @@ target 只有两种合法值："kana"（五十音/假名打字专项）、"start
     const parsed = parseAIJSON<DailyTask[]>(raw, []);
     const valid = Array.isArray(parsed) ? sanitizeTasks(parsed) : [];
     if (valid.length >= 3) return reconcile(valid.slice(0, 3));
-    return reconcile(pickLocalTasks(cefr));
+    return reconcile(pickLocalTasks(cefr, user.learningLanguage));
   } catch (e) {
     console.error('[LinguaFlow] generateDailyTasks failed, fallback to local pool', e);
-    return reconcile(pickLocalTasks(cefr));
+    return reconcile(pickLocalTasks(cefr, user.learningLanguage));
   }
 };
 

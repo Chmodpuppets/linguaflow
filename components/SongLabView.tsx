@@ -6,6 +6,7 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { UserProfile, SongPack, SongLine, Language } from '../types';
 import {
   getSongPacks,
+  ensureBuiltInSongPacks,
   saveSongPack,
   deleteSongPack,
   getSongAudio,
@@ -286,6 +287,15 @@ const SongLabView: React.FC<SongLabViewProps> = ({ user, onUpdateUser: _onUpdate
       Object.values(clipUrlsRef.current as Record<string, string>).forEach((u) => URL.revokeObjectURL(u));
     };
   }, [audioPreviewUrl, audioUrl]);
+
+  // 日语用户首次进入时装入内置曲目《あなたと私の絶対ルール》；幂等，不动用户自建包
+  useEffect(() => {
+    let alive = true;
+    void ensureBuiltInSongPacks(user.learningLanguage).then(() => {
+      if (alive) setPacks(getSongPacks());
+    });
+    return () => { alive = false; };
+  }, [user.learningLanguage]);
 
   // --- builder 操作 ---
 

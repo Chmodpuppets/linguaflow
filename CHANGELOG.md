@@ -29,6 +29,14 @@ All notable changes to LinguaFlow are documented here. This project adheres to
   card with a "词性" placeholder. Entering the Vocabulary view now fills only the
   empty fields from the dictionary — **zero AI calls**, idempotent, bounded (40 items,
   4 concurrent), with a manual retry for words the dictionary doesn't have.
+- **Built-in Japanese song for typing practice** (2026-11-27): the viral
+  《あなたと私の絶対ルール》 (Chickwarp) ships as a built-in Song Lab pack — 72
+  lines with LRC timestamps, Chinese translations and offline-generated romaji
+  (no AI, no API key). Japanese daily tasks now include a "跟打《…》" item that
+  opens the lyrics directly in TypingView with translation/phonetic guides, and
+  the Daily view has a one-click shortcut. The pack seeds idempotently by stable
+  id and rebuilds when the lyric version changes; user-imported songs are never
+  touched.
 - **Pathmora sentence practice hand-off** (unreleased): `?reader_practice=<uuid>` on the
   online origin renders a standalone rewrite / re-rewrite exercise backed by the
   Pathmora account API, with self-assessment and review-task routing.

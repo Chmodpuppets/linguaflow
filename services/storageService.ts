@@ -1373,6 +1373,24 @@ export const saveSongPack = (pack: SongPack): SongPack[] => {
     return next;
 };
 
+/**
+ * 首次进入日语歌库时自动装入内置曲目（幂等）。
+ * 内置包按稳定 id 识别，歌词行数（版本信号）变了才重建，
+ * 不会覆盖用户自己导入的歌曲，也不会动其它语言。
+ */
+export const ensureBuiltInSongPacks = async (language: Language): Promise<void> => {
+    if (language !== Language.Japanese) return;
+    try {
+        const { BUILTIN_SONG_ID, BUILTIN_SONG_TOTAL_LINES, buildBuiltInSongPack } =
+            await import('../data/builtInSongs');
+        const existing = getSongPacks().find((p) => p.id === BUILTIN_SONG_ID);
+        if (existing && existing.lines.length === BUILTIN_SONG_TOTAL_LINES) return;
+        saveSongPack(buildBuiltInSongPack());
+    } catch {
+        // seed 失败不阻塞歌库（用户仍可自己导入）
+    }
+};
+
 export const deleteSongPack = async (id: string): Promise<SongPack[]> => {
     const pack = getSongPack(id);
     if (pack?.audioId) {

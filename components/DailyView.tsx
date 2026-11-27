@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { UserProfile, AppMode, QuestKind, ActivityLog, DailyFlywheel, FlywheelStep } from '../types';
+import { UserProfile, AppMode, QuestKind, ActivityLog, DailyFlywheel, FlywheelStep, Language } from '../types';
 import { getDueVocabulary, getLogs, getDailyFlywheel, commitDailyStreak } from '../services/storageService';
 import { getScriptPackForLanguage } from '../data/scriptPacks';
 import { SUPPORTED_LANGUAGES } from '../constants';
@@ -10,6 +10,8 @@ interface DailyViewProps {
   user: UserProfile;
   onUpdateUser: (u: UserProfile) => void;
   onNavigate: (mode: AppMode) => void;
+  /** 日语内置歌曲一键进打字练习（不传则不显示该卡） */
+  onPracticeSong?: () => void;
 }
 
 const QUEST_TO_MODE: Record<QuestKind, AppMode> = {
@@ -30,7 +32,7 @@ const QUEST_ICON: Record<QuestKind, React.ReactNode> = {
 
 const todayStr = () => new Date().toISOString().split('T')[0];
 
-const DailyView: React.FC<DailyViewProps> = ({ user, onUpdateUser, onNavigate }) => {
+const DailyView: React.FC<DailyViewProps> = ({ user, onUpdateUser, onNavigate, onPracticeSong }) => {
   const [dueCount, setDueCount] = useState(0);
   const [weeklyOutput, setWeeklyOutput] = useState(0);
   const [doneCount, setDoneCount] = useState(0);
@@ -254,16 +256,19 @@ const DailyView: React.FC<DailyViewProps> = ({ user, onUpdateUser, onNavigate })
         <SectionTitle className="mb-3" title="随便练点什么" />
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {[
-            { mode: AppMode.RPG, label: '剧情对话', icon: <MessageSquare size={22} />, desc: '情景对话练口语' },
-            { mode: AppMode.Typing, label: '打字冒险', icon: <Type size={22} />, desc: '手感与速度' },
-            { mode: AppMode.Writing, label: '写作工坊', icon: <PenTool size={22} />, desc: 'AI 批改输出' },
-            { mode: AppMode.InkQuest, label: '墨程', icon: <Feather size={22} />, desc: '微写作 + AI 教练' },
-            { mode: AppMode.Import, label: '导入内容', icon: <BookOpen size={22} />, desc: '学你自己的材料' },
+            { mode: AppMode.RPG, song: false, label: '剧情对话', icon: <MessageSquare size={22} />, desc: '情景对话练口语' },
+            { mode: AppMode.Typing, song: false, label: '打字冒险', icon: <Type size={22} />, desc: '手感与速度' },
+            { mode: AppMode.Writing, song: false, label: '写作工坊', icon: <PenTool size={22} />, desc: 'AI 批改输出' },
+            { mode: AppMode.InkQuest, song: false, label: '墨程', icon: <Feather size={22} />, desc: '微写作 + AI 教练' },
+            { mode: AppMode.Import, song: false, label: '导入内容', icon: <BookOpen size={22} />, desc: '学你自己的材料' },
+            ...(user.learningLanguage === Language.Japanese && onPracticeSong
+              ? [{ mode: AppMode.Typing, song: true, label: '歌曲跟打', icon: <Headphones size={22} />, desc: 'あなたと私の絶対ルール' }]
+              : []),
           ].map((m, i) => (
             <GlassCard
-              key={m.mode}
+              key={m.label}
               interactive
-              onClick={() => onNavigate(m.mode)}
+              onClick={() => 'song' in m && m.song ? onPracticeSong?.() : onNavigate(m.mode)}
               className="page-enter group p-4 text-left"
               style={{ animationDelay: `${260 + i * 50}ms` }}
             >

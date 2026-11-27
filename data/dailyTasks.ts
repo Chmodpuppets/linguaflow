@@ -1,4 +1,5 @@
-import { DailyTask, StarLevel } from '../types';
+import { DailyTask, Language, StarLevel } from '../types';
+import { BUILTIN_SONG_ID } from './builtInSongs';
 
 // 本地任务池：按模块 × 星级预设，离线 / 无 AI key 时兜底。
 // 4 个硬资产落点：词汇 / 打字 / 写作 / 错题，各 5 档难度。
@@ -50,10 +51,24 @@ const CEFR_STARS: Record<string, { light: StarLevel; mid: StarLevel; heavy: Star
 };
 
 // 从本地池挑「1 轻 + 1 中 + 1 重」，尽量覆盖不同模块。
-export const pickLocalTasks = (cefr: string): DailyTask[] => {
+// language 可选：日语时把中等强度的打字任务换成内置歌曲跟打（零 AI，没 Key 也能练）。
+export const pickLocalTasks = (cefr: string, language?: Language): DailyTask[] => {
   const { light, mid, heavy } = CEFR_STARS[cefr] || CEFR_STARS.B1;
   const used = new Set<string>();
   const tasks: DailyTask[] = [];
+  const songTask = language === Language.Japanese
+    ? {
+        id: `local-song-${BUILTIN_SONG_ID}`,
+        module: 'typing' as const,
+        star: mid,
+        durationMin: 15,
+        xp: 30,
+        title: '跟打《あなたと私の絶対ルール》',
+        detail: '内置日文歌词逐句跟打，带中文译文和罗马音，零 AI、离线可练。',
+        target: 'song' as const,
+        contentId: BUILTIN_SONG_ID,
+      }
+    : null;
 
   const pick = (star: StarLevel): DailyTask | null => {
     let candidates = POOL.filter((t) => t.star === star && !used.has(t.module));
@@ -64,6 +79,12 @@ export const pickLocalTasks = (cefr: string): DailyTask[] => {
   };
 
   for (const star of [light, mid, heavy]) {
+    // 日语中等档用内置歌曲替换随机打字关，保证没 Key 的用户也能看到并直接练
+    if (songTask && star === mid && !used.has('typing')) {
+      tasks.push(songTask);
+      used.add('typing');
+      continue;
+    }
     const t = pick(star);
     if (t) {
       tasks.push(t);

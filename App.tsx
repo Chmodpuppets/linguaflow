@@ -3,7 +3,8 @@ import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'rea
 import { Language, CEFRLevel, AppMode, UserProfile, Book, DailyTaskModule, DailyTask } from './types';
 import { SUPPORTED_LANGUAGES, NAV_ITEMS } from './constants';
 import { DEFAULT_KANA_DRILL_ID } from './data/kanaDrills';
-import { getUser, saveUser, ensureLanguageProgress, logoutUser, checkStreakOnLoad, rolloverDailyQuests, getDueErrorCards, getLevelInfo } from './services/storageService';
+import { getUser, saveUser, ensureLanguageProgress, logoutUser, checkStreakOnLoad, rolloverDailyQuests, getDueErrorCards, getLevelInfo, ensureBuiltInSongPacks, getSongPack } from './services/storageService';
+import { buildSongTypingContent, buildBuiltInSongPack, BUILTIN_SONG_ID } from './data/builtInSongs';
 import { startAutoSync, getAppEdition, isRegistered } from './services/communityService';
 import AuthGate from './components/AuthGate';
 import LanguageSwitcher from './components/LanguageSwitcher';
@@ -193,7 +194,7 @@ const App: React.FC = () => {
   };
 
   // 对话台「开始」：按任务模块跳转，并按 target 预置真正有内容的子视图
-  // （词库为空 → 浏览态 + 一键导入；五十音 → 直接进静态假名关卡）
+  // （词库为空 → 浏览态 + 一键导入；五十音 → 直接进静态假名关卡；song → 歌词直接进打字）
   const handleStartTask = (task: DailyTask) => {
     const modeMap: Record<DailyTaskModule, AppMode> = {
       vocabulary: AppMode.Vocabulary,
@@ -204,6 +205,15 @@ const App: React.FC = () => {
     setTypingInitialData(null);
     setActiveBook(null);
     setTypingInitialKana(task.target === 'kana' ? DEFAULT_KANA_DRILL_ID : null);
+
+    // 内置歌曲任务：取本地包（没装过就现构一个，零 AI / 零 Key），歌词直接塞进打字练习
+    if (task.target === 'song') {
+      const pack = getSongPack(task.contentId || BUILTIN_SONG_ID) || buildBuiltInSongPack();
+      setTypingInitialData(buildSongTypingContent(pack));
+      // 顺手把内置包装进歌库，用户之后能在「歌曲跟打」里找到它
+      void ensureBuiltInSongPacks(Language.Japanese);
+    }
+
     // starter_vocab 时不进复习态（新人没有到期词），让空状态的导入按钮直接可见
     setTaskContext(task.target === 'starter_vocab' ? null : task.module);
     setMode(modeMap[task.module]);
@@ -374,6 +384,17 @@ const App: React.FC = () => {
                 user={user}
                 onUpdateUser={handleUserUpdate}
                 onNavigate={handleModeChange}
+                onPracticeSong={() => handleStartTask({
+                  id: 'quick-song',
+                  module: 'typing',
+                  star: 2,
+                  durationMin: 15,
+                  xp: 0,
+                  title: '跟打《あなたと私の絶対ルール》',
+                  detail: '',
+                  target: 'song',
+                  contentId: BUILTIN_SONG_ID,
+                })}
             />
         );
       case AppMode.Import:

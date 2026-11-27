@@ -141,7 +141,7 @@ export type DailyTaskModule = 'vocabulary' | 'typing' | 'writing' | 'errorbook';
 export type StarLevel = 1 | 2 | 3 | 4 | 5;
 
 /** 今日任务的精确落点（可选）：让「开始」跳到确实有内容的地方，而不是空模块 */
-export type DailyTaskTarget = 'kana' | 'starter_vocab';
+export type DailyTaskTarget = 'kana' | 'starter_vocab' | 'song';
 
 export interface DailyTask {
   id: string;
@@ -152,6 +152,8 @@ export interface DailyTask {
   title: string;
   detail: string;
   target?: DailyTaskTarget;
+  /** target === 'song' 时指向具体 SongPack.id（内置曲目用稳定 id，不依赖 localStorage 顺序） */
+  contentId?: string;
 }
 
 // --- Personalization (Phase 2/3) ---
