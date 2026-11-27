@@ -85,6 +85,19 @@ const tokenizeText = (rawText: string): TextToken[] => {
     return tokens;
 };
 
+/**
+ * 逐行注音：注音里的行数与正文行数一致时，返回逐行注音数组（供贴在对应正文行上方）；
+ * 否则返回 null，调用方退回「顶部一整段」的老展示。
+ * 只按行数对齐：单行注音 / 行数对不上（旧记忆库条目、AI 生成的整段注音）都不受影响。
+ */
+const splitLineGuides = (text: string, guide: string): string[] | null => {
+    if (!guide || !text || !guide.includes('\n')) return null;
+    const textLines = text.split('\n');
+    const guideLines = guide.split('\n');
+    if (textLines.length < 2 || textLines.length !== guideLines.length) return null;
+    return guideLines.map((g) => g.trim());
+};
+
 // --- Helper: Parse Notes for Context ---
 const LATIN_SCRIPT_LANGUAGES = new Set(['English', 'Spanish', 'French', 'German', 'Italian']);
 
@@ -987,7 +1000,67 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
     const len = inputValue.length;
     const showCursor = !finished;
 
+    // 平滑光标覆盖层：absolute 定位 + transform 过渡，滑到下一个字符（两种排版共用）
+    const cursorOverlay = showCursor && cursorPos ? (
+      <div
+        className="absolute left-0 top-0 rounded-[3px] bg-secondary/30 ring-1 ring-secondary/70 shadow-[0_0_8px_rgba(139,92,246,0.45)] pointer-events-none z-0"
+        style={{
+          transform: `translate(${cursorPos.x}px, ${cursorPos.y}px)`,
+          width: cursorPos.w,
+          height: cursorPos.h,
+          transition: 'transform 70ms ease-out, width 70ms ease-out, height 70ms ease-out',
+        }}
+      />
+    ) : null;
+
     const tokens = tokenizeText(rawText);
+
+    // 逐行注音模式：注音行数 === 正文行数 → 一行一块，罗马音贴在对应正文行的正上方。
+    // 每行直接交给 renderSegment（块级换行代替 <br>），可见字符索引算法与下面完全一致。
+    const lineGuides = splitLineGuides(rawText, content.phoneticGuide || '');
+    const showGuideHere = showPhonetic && !isStrictMode && !LATIN_SCRIPT_LANGUAGES.has(user.learningLanguage);
+    if (lineGuides) {
+      const lines = rawText.split('\n');
+      let offset = 0;
+      const nodes: React.ReactNode[] = [];
+      lines.forEach((line, lineIdx) => {
+        const start = offset;
+        const end = start + line.length;
+        const isLast = lineIdx === lines.length - 1;
+        let cursorHere = false;
+        let localPos = 0;
+        if (showCursor && len >= start && len < end) {
+          cursorHere = true;
+          localPos = len - start;
+        } else if (showCursor && isLast && len === end) {
+          // 全部输完：光标停在最后一行末尾
+          cursorHere = true;
+          localPos = line.length;
+        }
+        const guide = lineGuides[lineIdx];
+        nodes.push(
+          <div key={`line-${lineIdx}`} className={line ? 'pb-2' : 'h-3'}>
+            {line && showGuideHere && guide && (
+              <div className="font-sans font-normal text-xs md:text-sm leading-tight tracking-normal text-secondary/75 select-none">
+                {guide}
+              </div>
+            )}
+            <div>{renderSegment(line, start, len, showCursor, cursorHere, localPos, lineIdx)}</div>
+          </div>
+        );
+        offset = end;
+      });
+
+      return (
+        <div
+          ref={textContentRef}
+          className="relative font-literata font-bold text-lg md:text-xl lg:text-2xl leading-loose tracking-[0.075em] text-gray-200"
+        >
+          {nodes}
+          {cursorOverlay}
+        </div>
+      );
+    }
 
     // 第一遍：计算总可见长度 + 定位光标所在 text token
     let visibleIdx = 0;
@@ -1046,18 +1119,7 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
         className="relative font-literata font-bold text-lg md:text-xl lg:text-2xl leading-loose tracking-[0.075em] text-gray-200"
       >
         {nodes}
-        {/* 平滑光标覆盖层：absolute 定位 + transform 过渡，滑到下一个字符 */}
-        {showCursor && cursorPos && (
-          <div
-            className="absolute left-0 top-0 rounded-[3px] bg-secondary/30 ring-1 ring-secondary/70 shadow-[0_0_8px_rgba(139,92,246,0.45)] pointer-events-none z-0"
-            style={{
-              transform: `translate(${cursorPos.x}px, ${cursorPos.y}px)`,
-              width: cursorPos.w,
-              height: cursorPos.h,
-              transition: 'transform 70ms ease-out, width 70ms ease-out, height 70ms ease-out',
-            }}
-          />
-        )}
+        {cursorOverlay}
       </div>
     );
   };
@@ -1513,8 +1575,10 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
               onScroll={() => setSelChip(null)}
               className="relative z-10 max-h-[60vh] overflow-y-auto pr-3 pb-2 custom-scrollbar space-y-5"
             >
-                {/* Phonetic / Input Hint — 仅非拉丁字母语言显示（英语等不需要罗马音辅助） */}
-                {content.phoneticGuide && showPhonetic && !isStrictMode && !LATIN_SCRIPT_LANGUAGES.has(user.learningLanguage) && (
+                {/* Phonetic / Input Hint — 仅非拉丁字母语言显示（英语等不需要罗马音辅助）。
+                    逐行注音的内容由 renderText 贴在每行上方，这里不再重复显示整段 */}
+                {content.phoneticGuide && showPhonetic && !isStrictMode && !LATIN_SCRIPT_LANGUAGES.has(user.learningLanguage)
+                  && !splitLineGuides(content.text, content.phoneticGuide) && (
                     <div className="text-muted font-sans text-sm leading-relaxed select-none">
                         {content.phoneticGuide}
                     </div>
