@@ -1,3 +1,4 @@
+import LinkedTypingPractice from './components/LinkedTypingPractice';
 import ReaderSentencePractice from './components/ReaderSentencePractice';
 import PathmoraAccountGate from './components/PathmoraAccountGate';
 import React from 'react';
@@ -21,12 +22,20 @@ if (!rootElement) {
 }
 
 const root = ReactDOM.createRoot(rootElement);
-const readerPracticeId = new URLSearchParams(location.search).get('reader_practice') || '';
+const params = new URLSearchParams(location.search);
+const readerPracticeId = params.get('reader_practice') || '';
+const typingTaskId = params.get('dialogue_task') || params.get('vocabulary_task') || params.get('writing_task') || params.get('dictation_task') || params.get('typing_task') || '';
+const isLinkedTraining = /^linguaflow-(typing|dictation|writing|vocabulary|dialogue)-[a-f0-9-]{36}-\d{4}-\d{2}-\d{2}$/.test(typingTaskId);
+const isReaderPractice = /^[a-f0-9-]{36}$/.test(readerPracticeId);
+const linkedTaskEnglish = (isLinkedTraining || isReaderPractice) && params.get('ui') === 'en';
+if (linkedTaskEnglish) document.documentElement.lang = 'en';
 root.render(
   <React.StrictMode>
     {location.hostname === 'linguaflow.pathmora.cn'
-      ? <PathmoraAccountGate>{(account: number) => /^[a-f0-9-]{36}$/.test(readerPracticeId)
-        ? <ReaderSentencePractice id={readerPracticeId} account={account} />
+      ? <PathmoraAccountGate english={linkedTaskEnglish} recheckOnReturn={isLinkedTraining || isReaderPractice}>{(account: number) => isLinkedTraining
+        ? React.createElement(LinkedTypingPractice, { key: `${account}:${typingTaskId}`, id: typingTaskId, account, english: linkedTaskEnglish })
+        : isReaderPractice
+        ? React.createElement(ReaderSentencePractice, { key: `${account}:${readerPracticeId}`, id: readerPracticeId, account, english: linkedTaskEnglish })
         : <App />}</PathmoraAccountGate>
       : <App />}
   </React.StrictMode>

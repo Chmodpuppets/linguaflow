@@ -714,7 +714,7 @@ export const deleteInkQuestCard = (id: string): void => {
   localStorage.setItem(STORAGE_KEY_INKQUEST, JSON.stringify(all.filter((c) => c.id !== id)));
 };
 
-export const registerUser = (username: string, nativeLanguage: Language, learningLanguage: Language, level: CEFRLevel): UserProfile => {
+export const createUserProfile = (username: string, nativeLanguage: Language, learningLanguage: Language, level: CEFRLevel): UserProfile => {
   const newUser: UserProfile = {
     username,
     nativeLanguage,
@@ -742,8 +742,13 @@ export const registerUser = (username: string, nativeLanguage: Language, learnin
     premium: false,
     joinedDate: Date.now()
   };
-  saveUser(newUser);
   return newUser;
+};
+
+export const registerUser = (username: string, nativeLanguage: Language, learningLanguage: Language, level: CEFRLevel): UserProfile => {
+  const user = createUserProfile(username, nativeLanguage, learningLanguage, level);
+  saveUser(user);
+  return user;
 };
 
 // Ensure language progress exists when switching languages

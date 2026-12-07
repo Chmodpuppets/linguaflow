@@ -14,10 +14,12 @@ interface VocabularyViewProps {
   user: UserProfile;
   onUpdateUser: (user: UserProfile) => void;
   initialView?: 'browse' | 'review';
+  linkedTask?: { english?: boolean; language?: 'ja' | 'ko' | 'en'; prompt: string; count: number; draft: string[]; onDraftChange: (draft: string[]) => void; disabled: boolean; onSubmit: (answer: string) => void };
 }
 
-const VocabularyView: React.FC<VocabularyViewProps> = ({ user, onUpdateUser, initialView = 'browse' }) => {
+const VocabularyView: React.FC<VocabularyViewProps> = ({ user, onUpdateUser, initialView = 'browse', linkedTask }) => {
   const [items, setItems] = useState<VocabularyItem[]>([]);
+  const [linkedComposing, setLinkedComposing] = useState(false);
   const [filter, setFilter] = useState('');
   const [viewMode, setViewMode] = useState<'browse' | 'review'>(initialView);
   const [dueCount, setDueCount] = useState(0);
@@ -114,12 +116,13 @@ const VocabularyView: React.FC<VocabularyViewProps> = ({ user, onUpdateUser, ini
   }, []);
 
   useEffect(() => {
+    if (linkedTask) return;
     // Filter items by current learning language
     const list = getVocabulary().filter(v => v.language === user.learningLanguage);
     setItems(list);
     setDueCount(getDueVocabulary().filter(v => v.language === user.learningLanguage).length);
     void runRepair(list, user.learningLanguage);
-  }, [user.learningLanguage, user, runRepair]);
+  }, [user.learningLanguage, user, runRepair, linkedTask]);
 
   const startReview = () => {
     const due = getDueVocabulary().filter(v => v.language === user.learningLanguage);
@@ -224,6 +227,36 @@ const VocabularyView: React.FC<VocabularyViewProps> = ({ user, onUpdateUser, ini
     i.word.toLowerCase().includes(filter.toLowerCase()) ||
     (i.definition || '').toLowerCase().includes(filter.toLowerCase())
   );
+
+  if (linkedTask) {
+    const indexes = Array.from({ length: linkedTask.count }, (_, index) => index);
+    const linkedAnswers = linkedTask.draft;
+    const updateBlank = (index: number, value: string) => {
+      linkedTask.onDraftChange(indexes.map(blank => blank === index ? value : linkedAnswers[blank] ?? ''));
+    };
+    const isReady = !linkedComposing && indexes.length > 0 && indexes.every(index => linkedAnswers[index]?.trim());
+    return <form className="space-y-4" onSubmit={event => {
+      event.preventDefault();
+      if (isReady && !linkedTask.disabled) linkedTask.onSubmit(indexes.map(index => linkedAnswers[index]).join('\n'));
+    }}>
+      <blockquote lang={linkedTask.language ?? 'en'} className="break-words rounded-lg border border-line p-4 text-gray-200">{linkedTask.prompt}</blockquote>
+      {linkedTask.language === 'ko' && <p className="text-sm text-muted">
+        {linkedTask.english ? 'Fill each blank with the exact form used in the passage.' : '每个空请填入原文中的词形。'}
+      </p>}
+      {indexes.map(index => <label key={index} className="block space-y-2">
+        <span>{linkedTask.english ? `Fill blank ${index + 1}` : `补全第 ${index + 1} 空`}</span>
+        <input className="block w-full rounded-lg border border-line bg-surface-2 p-3 text-white" autoComplete="off"
+          value={linkedAnswers[index] ?? ''} maxLength={160} lang={linkedTask.language ?? 'en'} disabled={linkedTask.disabled}
+          onCompositionStart={() => setLinkedComposing(true)} onCompositionEnd={event => {
+            const value = event.currentTarget.value;
+            updateBlank(index, value);
+            setLinkedComposing(false);
+          }}
+          onChange={event => updateBlank(index, event.target.value)} />
+      </label>)}
+      <button type="submit" disabled={!isReady || linkedTask.disabled} className="min-h-11 rounded-lg bg-violet-600 px-4 disabled:opacity-50">{linkedTask.english ? 'Submit vocabulary practice' : '提交词汇练习'}</button>
+    </form>;
+  }
 
   return (
     <div className="max-w-5xl mx-auto h-[calc(100vh-140px)] flex flex-col">

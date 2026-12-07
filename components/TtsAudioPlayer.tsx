@@ -34,6 +34,7 @@ export interface TtsAudioPlayerHandle {
 }
 
 export interface TtsAudioPlayerProps {
+  english?: boolean;
   text: string;
   /** 强制使用某个音色（例如"用 Cherry"），不传则用 AIConfig 中保存的默认音色 */
   voice?: string;
@@ -55,7 +56,7 @@ function fmt(s: number): string {
 }
 
 const TtsAudioPlayer = forwardRef<TtsAudioPlayerHandle, TtsAudioPlayerProps>(function TtsAudioPlayer(
-  { text, voice, speed, webSpeechLang, className = "", onPlayingChange },
+  { text, voice, speed, webSpeechLang, className = "", onPlayingChange, english = false },
   ref
 ) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -140,13 +141,13 @@ const TtsAudioPlayer = forwardRef<TtsAudioPlayerHandle, TtsAudioPlayerProps>(fun
       return url;
     }
     setLoading(false);
-    setError("Qwen TTS 不可用，已回落到浏览器语音（不可设 AB/进度）");
+    setError((english ? "Online audio is unavailable. Using browser speech, with pause and looping limited." : "Qwen TTS 不可用，已回落到浏览器语音（不可设 AB/进度）"));
     return null;
   }, [text, voice, cacheVoice]);
 
   const playWithWebSpeech = useCallback(() => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      setError("当前环境不支持语音合成");
+      setError((english ? "Speech synthesis is unavailable on this device." : "当前环境不支持语音合成"));
       setIsPlaying(false);
       return;
     }
@@ -312,7 +313,7 @@ const TtsAudioPlayer = forwardRef<TtsAudioPlayerHandle, TtsAudioPlayerProps>(fun
             // 预签名 URL 过期 / 网络抖动 → 清掉这帧缓存让用户重试时重新合成。
             // 共享缓存按 (text, voice) 键删；不打断当前 UI。
             deleteCachedTtsUrl(text, cacheVoice);
-            setError("音频加载失败，可能 URL 已过期。下次点播放会自动重新合成。");
+            setError((english ? "Audio could not load. Press play to try again." : "音频加载失败，可能 URL 已过期。下次点播放会自动重新合成。"));
           }}
         />
       )}
@@ -371,7 +372,7 @@ const TtsAudioPlayer = forwardRef<TtsAudioPlayerHandle, TtsAudioPlayerProps>(fun
               ? "bg-green-500/20 text-green-400 hover:bg-green-500/30"
               : "bg-neon text-white hover:bg-neon/90 shadow-glow-sm"
           } disabled:opacity-40 disabled:cursor-not-allowed`}
-          title={isPlaying ? "暂停" : loading ? "正在合成..." : "播放"}
+          title={isPlaying ? (english ? "Pause" : "暂停") : loading ? (english ? "Preparing audio…" : "正在合成...") : (english ? "Play" : "播放")}
         >
           {loading ? (
             <Loader2 size={14} className="animate-spin" />
@@ -380,17 +381,17 @@ const TtsAudioPlayer = forwardRef<TtsAudioPlayerHandle, TtsAudioPlayerProps>(fun
           ) : (
             <Play size={14} fill="currentColor" />
           )}
-          <span>{loading ? "合成中" : isPlaying ? "暂停" : "播放"}</span>
+          <span>{loading ? (english ? "Preparing" : "合成中") : isPlaying ? (english ? "Pause" : "暂停") : (english ? "Play" : "播放")}</span>
         </button>
 
         <button
           onClick={stop}
           disabled={!audioUrl}
           className="flex items-center gap-1.5 px-2 py-1.5 rounded-md text-xs text-muted hover:text-white hover:bg-surface-3 disabled:opacity-30"
-          title="停止并回到开头"
+          title={english ? "Stop and return to the start" : "停止并回到开头"}
         >
           <Square size={12} fill="currentColor" />
-          停止
+          {english ? 'Stop' : '停止'}
         </button>
 
         <div className="flex items-center gap-1 border-l border-line-strong pl-2">
@@ -398,7 +399,7 @@ const TtsAudioPlayer = forwardRef<TtsAudioPlayerHandle, TtsAudioPlayerProps>(fun
             onClick={onSetA}
             disabled={!audioUrl || duration === 0}
             className="flex items-center gap-1 px-2 py-1.5 rounded-md text-xs bg-yellow-500/10 text-yellow-400 hover:bg-yellow-500/20 disabled:opacity-30"
-            title="在当前位置设 A（循环起点）"
+            title={english ? "Set loop start at the current position" : "在当前位置设 A（循环起点）"}
           >
             <Scissors size={12} /> A
             {pointA !== null && <span className="tabular-nums">{fmt(pointA)}</span>}
@@ -407,7 +408,7 @@ const TtsAudioPlayer = forwardRef<TtsAudioPlayerHandle, TtsAudioPlayerProps>(fun
             onClick={onSetB}
             disabled={!audioUrl || duration === 0 || pointA === null}
             className="flex items-center gap-1 px-2 py-1.5 rounded-md text-xs bg-pink-500/10 text-pink-400 hover:bg-pink-500/20 disabled:opacity-30"
-            title="在当前位置设 B（循环终点）"
+            title={english ? "Set loop end at the current position" : "在当前位置设 B（循环终点）"}
           >
             <Scissors size={12} /> B
             {pointB !== null && <span className="tabular-nums">{fmt(pointB)}</span>}
@@ -416,7 +417,7 @@ const TtsAudioPlayer = forwardRef<TtsAudioPlayerHandle, TtsAudioPlayerProps>(fun
             onClick={onClearAB}
             disabled={pointA === null && pointB === null}
             className="flex items-center gap-1 px-2 py-1.5 rounded-md text-xs text-muted hover:text-white hover:bg-surface-3 disabled:opacity-30"
-            title="清除 A/B"
+            title={english ? "Clear loop points" : "清除 A/B"}
           >
             <X size={12} />
           </button>
@@ -431,7 +432,7 @@ const TtsAudioPlayer = forwardRef<TtsAudioPlayerHandle, TtsAudioPlayerProps>(fun
             className="accent-neon"
           />
           <Repeat size={12} className={loopEnabled ? "text-neon" : ""} />
-          A→B 循环
+          {english ? 'A–B loop' : 'A→B 循环'}
         </label>
       </div>
 
@@ -440,7 +441,8 @@ const TtsAudioPlayer = forwardRef<TtsAudioPlayerHandle, TtsAudioPlayerProps>(fun
       )}
       {pointA !== null && pointB !== null && (
         <p className="text-[11px] text-muted leading-tight">
-          区间 {fmt(pointA)} → {fmt(pointB)}（时长 {fmt(pointB - pointA)}）将循环播放。拖动进度条可越过 AB 区间。
+          {english ? `Looping ${fmt(pointA)} to ${fmt(pointB)} (${fmt(pointB - pointA)}). Drag the progress bar to move outside the loop.`
+            : `区间 ${fmt(pointA)} → ${fmt(pointB)}（时长 ${fmt(pointB - pointA)}）将循环播放。拖动进度条可越过 AB 区间。`}
         </p>
       )}
     </div>

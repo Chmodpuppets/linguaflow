@@ -14,10 +14,13 @@ interface ChatMessage {
   cards?: ChatCard[];
 }
 
+export type LinkedDialogueDraft = { replies: string[]; turn: number };
+
 interface ConversationViewProps {
   user: UserProfile;
   onStartTask: (task: DailyTask) => void;
   onUpdateUser: (u: UserProfile) => void;
+  linkedTask?: { english?: boolean; language?: 'ja' | 'ko' | 'en'; sentence: string; prompts: string[]; draft: LinkedDialogueDraft; onDraftChange: (draft: LinkedDialogueDraft) => void; disabled: boolean; onSubmit: (answer: string) => void };
   /** 一键跳到「我的资料 → 模型设置」（新用户未配 API Key 时的引导） */
   onGoToModelSettings?: () => void;
 }
@@ -88,8 +91,9 @@ const saveDay = (lang: string, patch: Partial<LangDayState>) => {
   try { localStorage.setItem(TASKS_KEY, JSON.stringify(next)); } catch {}
 };
 
-const ConversationView: React.FC<ConversationViewProps> = ({ user, onStartTask, onUpdateUser, onGoToModelSettings }) => {
+const ConversationView: React.FC<ConversationViewProps> = ({ user, onStartTask, onUpdateUser, onGoToModelSettings, linkedTask }) => {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [guidedComposing, setGuidedComposing] = useState(false);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
   const [dailyTasks, setDailyTasks] = useState<DailyTask[]>([]);
@@ -112,6 +116,7 @@ const ConversationView: React.FC<ConversationViewProps> = ({ user, onStartTask, 
   // 今日任务：按「日期 + 语言」取缓存，语言一变立刻换成该语言自己的任务与完成态
   // （旧实现只按日期缓存，多语言账号切语言后仍显示日语任务 —— 这是 bug）
   useEffect(() => {
+    if (linkedTask) return;
     const lang = user.learningLanguage;
     const day = loadDay(lang);
     setDoneMap(day?.done || {});
@@ -135,7 +140,7 @@ const ConversationView: React.FC<ConversationViewProps> = ({ user, onStartTask, 
     return () => { cancelled = true; };
     // 只跟语言走：等级/XP 变化不需要重新生成（同日同语言结果保持稳定）
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user.learningLanguage]);
+  }, [user.learningLanguage, Boolean(linkedTask)]);
 
   // 完成任务（带通关质量）：+XP 按质量加成计入现有等级，持久化完成态
   const completeTask = (task: DailyTask, quality: 1 | 2 | 3) => {
@@ -256,6 +261,55 @@ const ConversationView: React.FC<ConversationViewProps> = ({ user, onStartTask, 
     setInput(s);
     textareaRef.current?.focus();
   };
+
+  if (linkedTask) {
+    const { replies: guidedReplies, turn: guidedTurn } = linkedTask.draft;
+    const updateReply = (value: string) => {
+      const replies = [...guidedReplies];
+      replies[guidedTurn] = value;
+      linkedTask.onDraftChange({ replies, turn: guidedTurn });
+    };
+    const reply = guidedReplies[guidedTurn] ?? '';
+    const isLast = guidedTurn === linkedTask.prompts.length - 1;
+    const language = linkedTask.language ?? 'en';
+    const script = language === 'ko' ? /\p{Script=Hangul}/gu
+      : language === 'ja' ? /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu : /[a-z]+/gi;
+    const canContinue = !guidedComposing && ((language === 'en' ? reply : reply.normalize('NFC')).match(script)?.length ?? 0) >= (language === 'en' ? 2 : 4);
+    return <form className="space-y-4" onSubmit={event => {
+      event.preventDefault();
+      if (linkedTask.disabled || !canContinue) return;
+      if (isLast) linkedTask.onSubmit(linkedTask.prompts.map((_, index) => guidedReplies[index]?.trim()).join('\n'));
+      else linkedTask.onDraftChange({ replies: guidedReplies, turn: guidedTurn + 1 });
+    }}>
+      <blockquote lang={language} className="break-words rounded-lg border border-line p-4 text-gray-200">{linkedTask.sentence}</blockquote>
+      <div className="space-y-2">
+        <p className="text-sm text-muted">{linkedTask.english ? `Turn ${guidedTurn + 1} of ${linkedTask.prompts.length}` : `第 ${guidedTurn + 1} 轮 / 共 ${linkedTask.prompts.length} 轮`}</p>
+        <label className="block space-y-2">
+          <span lang={language}>{linkedTask.prompts[guidedTurn]}</span>
+          <input type="text" value={reply} disabled={linkedTask.disabled} maxLength={1000} lang={language}
+            aria-label={language === 'ko' ? (linkedTask.english ? 'My reply in Korean' : '我的韩语回答')
+              : language === 'ja' ? (linkedTask.english ? 'My reply in Japanese' : '我的日语回答') : (linkedTask.english ? 'My reply in English' : '我的英文回答')}
+            aria-describedby={language !== 'en' ? 'dialogue-reply-help' : undefined}
+            onCompositionStart={() => setGuidedComposing(true)} onCompositionEnd={event => {
+              updateReply(event.currentTarget.value);
+              setGuidedComposing(false);
+            }}
+            onChange={event => updateReply(event.target.value)}
+            className="block w-full rounded-lg border border-line bg-surface-2 p-3 text-white" />
+        </label>
+        {language !== 'en' && <p id="dialogue-reply-help" className="text-sm text-muted">
+          {language === 'ko' ? (linkedTask.english ? 'Use at least four Hangul characters in each reply.' : '每轮至少写 4 个韩文字。')
+            : (linkedTask.english ? 'Use at least four kana or kanji characters in each reply.' : '每轮至少写 4 个假名或汉字。')}
+        </p>}
+      </div>
+      <div className="flex flex-wrap gap-3">
+        {guidedTurn > 0 && <button type="button" disabled={linkedTask.disabled || guidedComposing} onClick={() => linkedTask.onDraftChange({ replies: guidedReplies, turn: guidedTurn - 1 })}
+          className="min-h-11 rounded-lg border border-violet-400 px-4">{linkedTask.english ? 'Previous turn' : '上一轮'}</button>}
+        <button type="submit" disabled={linkedTask.disabled || !canContinue}
+          className="min-h-11 rounded-lg bg-violet-600 px-4 disabled:opacity-50">{isLast ? (linkedTask.english ? 'Save all three replies' : '保存三轮回答') : (linkedTask.english ? 'Next turn' : '下一轮')}</button>
+      </div>
+    </form>;
+  }
 
   return (
     <div className="mx-auto max-w-4xl flex flex-col">

@@ -17,6 +17,9 @@ import ReadingStudioPanel from './ReadingStudioPanel';
 interface TypingViewProps {
   user: UserProfile;
   onComplete: (user: UserProfile) => void;
+  linkedEnglish?: boolean;
+  linkedInput?: { value: string; disabled: boolean; onChange: (value: string) => void };
+  onLinkedResult?: (typed: string) => void;
   initialData?: { text: string; title: string; notes?: string } | null;
   book?: Book | null;
   onExitBook?: () => void;
@@ -112,13 +115,24 @@ const parseNotes = (notes: string) => {
 
 // --- Audio: AI TTS now uses the browser's Web Speech API (see generateSpeech) ---
 
-const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, book, onExitBook, initialKana }) => {
+function typingAccuracy(target: string, answer: string) {
+  if (!target || !answer) return 100;
+  let correct = 0;
+  const count = Math.min(target.length, answer.length);
+  for (let index = 0; index < count; index++) {
+    if (answer[index] === target[index]) correct++;
+  }
+  return Math.round((correct / answer.length) * 100);
+}
+
+const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, book, onExitBook, initialKana, onLinkedResult, linkedInput, linkedEnglish = false }) => {
   const [content, setContent] = useState<TypingContent | null>(null);
   const [activeStage, setActiveStage] = useState<typeof TYPING_STAGES[0] | null>(null);
   // 书架分页模式：当前页索引
   const [bookPage, setBookPage] = useState(0);
 
-  const [inputValue, setInputValue] = useState('');
+  const [localInput, setInputValue] = useState('');
+  const inputValue = linkedInput?.value ?? localInput;
   const [startTime, setStartTime] = useState<number | null>(null);
   const [wpm, setWpm] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
@@ -173,7 +187,8 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
     [content?.text]
   );
 
-  const [accuracy, setAccuracy] = useState(100);
+  const [localAccuracy, setAccuracy] = useState(100);
+  const accuracy = linkedInput ? typingAccuracy((content?.text ?? '').replace(/\n/g, ''), inputValue) : localAccuracy;
 
   useEffect(() => {
       setLibraryItems(getLibrary().filter(i => i.language === user.learningLanguage));
@@ -722,7 +737,7 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
         stopAudio();
         // Use provided content (e.g. from Library)
         // Try to parse translation/phonetics from notes if available
-        const parsed = initialData.notes ? parseNotes(initialData.notes) : { translation: "自定义记忆库内容", phoneticGuide: "" };
+        const parsed = initialData.notes ? parseNotes(initialData.notes) : { translation: linkedEnglish ? "Translation unavailable for this passage." : "自定义记忆库内容", phoneticGuide: "" };
 
         setContent({
             text: initialData.text,
@@ -758,25 +773,17 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
 
   const handleInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (finished) return;
-    const val = e.target.value;
+    const val = onLinkedResult ? e.target.value.slice(0, visibleLength) : e.target.value;
     if (!startTime) setStartTime(Date.now());
 
-    setInputValue(val);
+    if (linkedInput) linkedInput.onChange(val);
+    else setInputValue(val);
 
     // 实时准确率：用户输入不含 \n，与目标文本的「可见字符」逐字比对
     // （目标文本含 \n\n 段落分隔，需要剔除 \n 再比对，否则会错位）
     const target = content?.text || '';
     const visibleTarget = target.replace(/\n/g, '');
-    if (visibleTarget && val.length > 0) {
-      let correct = 0;
-      const n = Math.min(val.length, visibleTarget.length);
-      for (let i = 0; i < n; i++) {
-        if (val[i] === visibleTarget[i]) correct++;
-      }
-      setAccuracy(Math.round((correct / val.length) * 100));
-    } else {
-      setAccuracy(100);
-    }
+    if (!linkedInput) setAccuracy(typingAccuracy(visibleTarget, val));
 
     if (startTime) {
       const timeElapsed = (Date.now() - startTime) / 60000;
@@ -816,6 +823,11 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
         ? Math.max(0, Math.min(100, Math.round((correct / visibleTarget.length) * 100)))
         : 100;
       setAccuracy(finalAccuracy);
+
+      if (onLinkedResult) {
+        onLinkedResult(typed);
+        return;
+      }
 
       let stagePassed = false;
       // Check pass criteria if in Adventure Mode
@@ -1270,12 +1282,12 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
             <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-3 min-w-0">
                     <span className="px-3 py-1 rounded-full bg-neon/15 text-violet-300 text-sm font-bold border border-neon/30 shadow-glow-sm shrink-0">
-                        {book ? '阅读' : activeStage ? activeStage.cefr : "练习"}
+                        {book ? '阅读' : activeStage ? activeStage.cefr : (linkedEnglish ? "Practice" : "练习")}
                     </span>
                     <div className="min-w-0">
                         <h2 className="text-sm md:text-base font-bold text-white truncate">{content.topic}</h2>
                         <p className="text-xs text-muted">
-                            {inputValue.length}/{visibleLength} 字符 · {Math.min(100, Math.round((inputValue.length / Math.max(1, visibleLength)) * 100))}%
+                            {inputValue.length}/{visibleLength} {linkedEnglish ? 'characters' : '字符'} · {Math.min(100, Math.round((inputValue.length / Math.max(1, visibleLength)) * 100))}%
                         </p>
                     </div>
                 </div>
@@ -1286,7 +1298,7 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
                         <span className="text-base md:text-lg font-bold text-white tabular-nums">{wpm}</span>
                     </div>
                     <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-surface-2/50 rounded-lg border border-line-strong">
-                        <span className="text-xs text-muted">准确率</span>
+                        <span className="text-xs text-muted">{linkedEnglish ? "Accuracy" : "准确率"}</span>
                         <span className="text-base md:text-lg font-bold text-white tabular-nums">{accuracy}%</span>
                     </div>
                     {book && (
@@ -1299,14 +1311,14 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
                         <span className="hidden sm:inline">{railCollapsed ? '面板' : '收起'}</span>
                       </button>
                     )}
-                    <button
+                    {!onLinkedResult && <button
                         onClick={() => { if (book) { onExitBook?.(); } else { setContent(null); } }}
                         disabled={isLoading}
                         className="flex items-center gap-1.5 px-3 py-1.5 bg-surface-3 hover:bg-surface-3 text-white rounded-lg transition-colors text-sm font-medium"
                     >
                         <RefreshCw size={14} className={isLoading ? "animate-spin" : ""} />
                         退出
-                    </button>
+                    </button>}
                 </div>
             </div>
 
@@ -1327,10 +1339,10 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
                                 onClick={togglePlayback}
                                 disabled={!content}
                                 className={`p-2 rounded-md transition-colors flex items-center gap-1.5 text-sm ${isSpeaking ? 'bg-green-500/20 text-green-400' : 'hover:bg-surface-3 text-gray-300'}`}
-                                title="播放音频"
+                                title={linkedEnglish ? "Play audio" : "播放音频"}
                             >
                                 {isSpeaking ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
-                                <span className="hidden sm:inline text-xs">朗读</span>
+                                <span className="hidden sm:inline text-xs">{linkedEnglish ? "Read aloud" : "朗读"}</span>
                             </button>
                             <button onClick={toggleSpeed} className="px-2 py-1 text-xs font-bold text-muted hover:text-white hover:bg-surface-3 rounded">
                                 {playbackSpeed}x
@@ -1339,9 +1351,9 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
 
                         <div className="flex items-center gap-1 bg-surface-2/50 rounded-lg p-1 border border-line-strong">
                             {!userAudioUrl ? (
-                                <button onClick={isRecording ? stopRecording : startRecording} className={`p-2 rounded-md flex items-center gap-1.5 text-sm ${isRecording ? 'bg-red-500 text-white animate-pulse' : 'hover:bg-surface-3 text-gray-300'}`} title="录制你的声音">
+                                <button onClick={isRecording ? stopRecording : startRecording} className={`p-2 rounded-md flex items-center gap-1.5 text-sm ${isRecording ? 'bg-red-500 text-white animate-pulse' : 'hover:bg-surface-3 text-gray-300'}`} title={linkedEnglish ? "Record your voice" : "录制你的声音"}>
                                     {isRecording ? <Square size={16} fill="currentColor" /> : <Mic size={16} />}
-                                    <span className="hidden sm:inline text-xs">{isRecording ? '录音中' : '录音'}</span>
+                                    <span className="hidden sm:inline text-xs">{isRecording ? (linkedEnglish ? "Recording" : "录音中") : (linkedEnglish ? "Record" : "录音")}</span>
                                 </button>
                             ) : (
                                 <>
@@ -1361,16 +1373,16 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
                                     : 'bg-secondary/10 text-secondary border-secondary/30 hover:bg-secondary/20 hover:text-white'
                                 }
                             `}
-                            title={savedToLibrary ? "内容已存入记忆库" : "保存到记忆库"}
+                            title={savedToLibrary ? (linkedEnglish ? "Saved to your library" : "内容已存入记忆库") : (linkedEnglish ? "Save to your library" : "保存到记忆库")}
                         >
                             {savedToLibrary ? <Check size={16} /> : <Bookmark size={16} />}
-                            <span className="hidden sm:inline">{savedToLibrary ? "已保存" : "保存"}</span>
+                            <span className="hidden sm:inline">{savedToLibrary ? (linkedEnglish ? "Saved" : "已保存") : (linkedEnglish ? "Save" : "保存")}</span>
                         </button>
 
                         {content?.phoneticGuide && !LATIN_SCRIPT_LANGUAGES.has(user.learningLanguage) && (
-                            <button onClick={() => setShowPhonetic(!showPhonetic)} className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm ${showPhonetic ? 'bg-secondary/20 text-secondary' : 'text-muted hover:text-gray-200 hover:bg-surface-3'}`} title="切换发音指南"><Keyboard size={16} /><span className="hidden sm:inline">注音</span></button>
+                            <button onClick={() => setShowPhonetic(!showPhonetic)} className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm ${showPhonetic ? 'bg-secondary/20 text-secondary' : 'text-muted hover:text-gray-200 hover:bg-surface-3'}`} title={linkedEnglish ? "Toggle pronunciation guide" : "切换发音指南"}><Keyboard size={16} /><span className="hidden sm:inline">注音</span></button>
                         )}
-                        <button onClick={() => setShowTranslation(!showTranslation)} className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm ${showTranslation ? 'bg-blue-500/20 text-blue-400' : 'text-muted hover:text-gray-200 hover:bg-surface-3'}`} title="切换译文"><Eye size={16} /><span className="hidden sm:inline">译文</span></button>
+                        <button onClick={() => setShowTranslation(!showTranslation)} className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm ${showTranslation ? 'bg-blue-500/20 text-blue-400' : 'text-muted hover:text-gray-200 hover:bg-surface-3'}`} title={linkedEnglish ? "Toggle translation" : "切换译文"}><Eye size={16} /><span className="hidden sm:inline">{linkedEnglish ? "Translation" : "译文"}</span></button>
                     </>
                 )}
                 
@@ -1388,6 +1400,7 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
                     text={content.text}
                     speed={playbackSpeed}
                     webSpeechLang={languageToSpeechLang(user.learningLanguage)}
+                    english={linkedEnglish}
                     onPlayingChange={setIsSpeaking}
                   />
                 )}
@@ -1605,6 +1618,8 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
               className="absolute inset-0 opacity-0 cursor-text outline-none caret-transparent z-0"
               value={inputValue}
               onChange={handleInput}
+              disabled={linkedInput?.disabled}
+              aria-label={onLinkedResult ? (linkedEnglish ? "Type the source passage" : "输入原句") : undefined}
               autoFocus
               autoComplete="off"
               autoCorrect="off"
@@ -1636,7 +1651,7 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
                       <button
                         onClick={() => handleSpeakSelected(selGloss.word)}
                         className={`shrink-0 rounded-md p-1 transition ${speaking ? 'bg-neon/20 text-neon-2' : 'text-muted hover:bg-white/10 hover:text-white'}`}
-                        title="听发音（按文字系统自动选语音）"
+                        title={linkedEnglish ? "Play pronunciation" : "听发音（按文字系统自动选语音）"}
                       >
                         <Volume2 size={13} className={speaking ? 'animate-pulse' : ''} />
                       </button>
@@ -1649,9 +1664,9 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
                     <button
                       onClick={() => handleSpeakSelected(selChip.text)}
                       className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold border border-white/10 transition ${speaking ? 'bg-neon/20 text-neon-2' : 'bg-white/5 text-gray-200 hover:bg-white/10'}`}
-                      title="听发音"
+                      title={linkedEnglish ? "Play pronunciation" : "听发音"}
                     >
-                      <Volume2 size={12} className={speaking ? 'animate-pulse' : ''} /> 发音
+                      <Volume2 size={12} className={speaking ? 'animate-pulse' : ''} /> {linkedEnglish ? 'Pronunciation' : '发音'}
                     </button>
                   )}
                   {selChip.single && (
@@ -1659,19 +1674,19 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
                       onClick={() => handleSaveSelectedWord(selChip.text)}
                       className="rounded-lg bg-primary px-2 py-1 text-[11px] font-bold text-white transition hover:brightness-110"
                     >
-                      加入词库
+                      {linkedEnglish ? 'Save word' : '加入词库'}
                     </button>
                   )}
                   <button
                     onClick={() => handleSaveSelectedSentence(selChip.text)}
                     className="rounded-lg bg-neon px-2 py-1 text-[11px] font-bold text-white transition hover:bg-neon/80"
                   >
-                    收藏句子
+                    {linkedEnglish ? 'Save sentence' : '收藏句子'}
                   </button>
                   <button
                     onClick={clearSelection}
                     className="rounded-lg px-1.5 py-1 text-[11px] text-muted transition hover:text-white"
-                    title="取消"
+                    title={linkedEnglish ? "Cancel" : "取消"}
                   >
                     ✕
                   </button>
@@ -1684,7 +1699,7 @@ const TypingView: React.FC<TypingViewProps> = ({ user, onComplete, initialData, 
       </div>
 
       {/* Success State */}
-      {finished && (
+      {finished && !onLinkedResult && (
         <div className="glass-panel border-green-400/30 shadow-[0_0_28px_-6px_rgba(74,222,128,0.5)] rounded-xl p-4 md:p-6 flex flex-col md:flex-row items-center justify-between gap-4 animate-in fade-in zoom-in duration-300">
             <div className="flex items-center gap-4">
                 <div className="p-3 bg-gradient-to-br from-green-400 to-emerald-600 rounded-full text-dark shadow-[0_0_18px_rgba(74,222,128,0.7)] animate-[pop_0.45s_ease-out]">

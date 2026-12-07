@@ -15,6 +15,7 @@ import { TOPICS_BY_LEVEL, WritingTopic } from '../data/writingPrompts';
 interface WritingViewProps {
   user: UserProfile;
   onComplete: (user: UserProfile) => void;
+  linkedTask?: { english?: boolean; language?: 'ja' | 'ko' | 'en'; sentence: string; draft: string; onDraftChange: (value: string) => void; disabled: boolean; onSubmit: (answer: string) => void };
 }
 
 // 雅思 band 颜色（>=7 绿 / >=6 黄 / >=5 橙 / 其余红）
@@ -148,7 +149,8 @@ const renderExamPanel = (scores: ExamScores, exam: TargetExam, generalComment: s
   );
 };
 
-const WritingView: React.FC<WritingViewProps> = ({ user, onComplete }) => {
+const WritingView: React.FC<WritingViewProps> = ({ user, onComplete, linkedTask }) => {
+  const [linkedComposing, setLinkedComposing] = useState(false);
   // 按用户当前目标语言的 CEFR 等级选题（无等级记录默认 A1）
   const userLevel = user.progress[user.learningLanguage]?.cefrLevel ?? CEFRLevel.A1;
   const currentTopics: WritingTopic[] = TOPICS_BY_LEVEL[userLevel] ?? TOPICS_BY_LEVEL[CEFRLevel.A1];
@@ -241,6 +243,41 @@ const WritingView: React.FC<WritingViewProps> = ({ user, onComplete }) => {
     setActiveTopic(topic);
     setFeedback(null);
   };
+
+  if (linkedTask) {
+    const { draft, onDraftChange } = linkedTask;
+    const language = linkedTask.language ?? 'en';
+    const alphabet = language === 'ko' ? /\p{Script=Hangul}/gu
+      : language === 'ja' ? /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu : /[a-z]+(?:['’-][a-z]+)*/gi;
+    const count = (language === 'en' ? draft : draft.normalize('NFC')).match(alphabet)?.length ?? 0;
+    const ready = !linkedTask.disabled && !linkedComposing && count >= (language === 'en' ? 12 : 20);
+    const unit = language === 'en' ? (linkedTask.english ? 'words' : '词') : (linkedTask.english ? 'characters' : '字');
+    return <form className="space-y-4" onSubmit={event => {
+      event.preventDefault();
+      if (ready) linkedTask.onSubmit(draft);
+    }}>
+      <blockquote lang={language} className="break-words rounded-lg border border-line p-4 text-gray-200">{linkedTask.sentence}</blockquote>
+      <p className="text-sm text-muted">{language === 'ko'
+        ? (linkedTask.english ? 'Write a short Korean paragraph about what happened. Use at least 20 Hangul characters.' : '用韩语写一小段，说明发生了什么。至少写 20 个韩文字。')
+        : language === 'ja'
+        ? (linkedTask.english ? 'Write a short Japanese paragraph about what happened. Use at least 20 kana or kanji characters.' : '用日语写一小段，说明发生了什么。至少写 20 个假名或汉字。')
+        : (linkedTask.english ? 'Write a short paragraph in English about what happened. Use at least 12 words.' : '写一小段英文说明发生了什么，至少 12 词。')}</p>
+      <label className="block space-y-2">
+        <span>{linkedTask.english ? 'My paragraph' : '我的短文'}</span>
+        <textarea rows={6} maxLength={6000} lang={language} value={draft} onChange={event => onDraftChange(event.target.value)}
+          onCompositionStart={() => setLinkedComposing(true)} onCompositionEnd={event => {
+            onDraftChange(event.currentTarget.value);
+            setLinkedComposing(false);
+          }}
+          disabled={linkedTask.disabled} className="block w-full rounded-lg border border-line bg-surface-2 p-3 text-white" />
+      </label>
+      <div className="flex flex-wrap items-center gap-4">
+        <button type="submit" disabled={!ready}
+          className="min-h-11 rounded-lg bg-violet-600 px-4 disabled:opacity-50">{linkedTask.english ? 'Save paragraph' : '保存短文'}</button>
+        <span className="text-sm text-muted">{count} {unit}</span>
+      </div>
+    </form>;
+  }
 
   return (
     <div className="max-w-5xl mx-auto">
