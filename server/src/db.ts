@@ -311,3 +311,24 @@ export const deleteUser = (userId: number): void => {
 export const anonymizeChatLogs = (username: string): void => {
   db.prepare("UPDATE chat_logs SET user = '[已注销]' WHERE user = ?").run(username);
 };
+
+// ── 统一身份（pathmora 为准）：外部身份映射列 + 查询/创建 ─────────────
+// 幂等补列：external_provider / external_id（pathmora user id）。
+const extCols = db.prepare('PRAGMA table_info(users)').all() as { name: string }[];
+if (!extCols.some((c) => c.name === 'external_provider')) db.exec('ALTER TABLE users ADD COLUMN external_provider TEXT');
+if (!extCols.some((c) => c.name === 'external_id')) db.exec('ALTER TABLE users ADD COLUMN external_id TEXT');
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_external ON users(external_provider, external_id)');
+
+export const getUserByExternal = (provider: string, externalId: string): UserRow | undefined =>
+  db.prepare('SELECT * FROM users WHERE external_provider = ? AND external_id = ?').get(provider, externalId) as UserRow | undefined;
+
+export const createExternalUser = (provider: string, externalId: string, displayName: string): UserRow => {
+  const base = (displayName || `pm_${externalId}`).slice(0, 40);
+  let username = base;
+  for (let i = 0; getUserByUsername(username); i++) username = `${base}_${i}`;
+  const token = globalThis.crypto.randomUUID();
+  const friendCode = globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 6).toUpperCase();
+  db.prepare('INSERT INTO users (username, friend_code, language, streak, token, created_at, password_hash, external_provider, external_id) VALUES (?, ?, ?, 0, ?, ?, NULL, ?, ?)')
+    .run(username, friendCode, 'en', token, Date.now(), provider, externalId);
+  return getUserByExternal(provider, externalId)!;
+};

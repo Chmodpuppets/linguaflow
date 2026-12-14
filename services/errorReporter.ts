@@ -1,10 +1,10 @@
 
 // 前端错误监控：window.onerror + unhandledrejection 自动上报到服务器 /log/error。
-// 自包含（不 import 项目模块，避免循环依赖）；无服务器（开源版）自动 no-op、零开销。
+// 无服务器（开源版）自动 no-op、零开销。
+
+import { getAnonId } from './chatLogService';
 
 const KEY_SERVER = 'linguaflow_sync_server';
-const KEY_TOKEN = 'linguaflow_sync_token';
-const KEY_ANON = 'linguaflow_anon_id';
 
 const getServerUrl = (): string => {
   try {
@@ -16,9 +16,11 @@ const getServerUrl = (): string => {
   return (process.env.COMMUNITY_URL || '').trim().replace(/\/+$/, '');
 };
 
+// 只上报匿名 ID：以前这里发的是 sync token 的前 32 位，等于把凭据碎片写进了服务器日志
+// （隐私政策写的是「错误日志不关联到具体个人」，token 片段既关联个人又是敏感数据）
 const getUser = (): string => {
   try {
-    return (localStorage.getItem(KEY_TOKEN) || localStorage.getItem(KEY_ANON) || 'anonymous').slice(0, 32);
+    return getAnonId().slice(0, 64);
   } catch {
     return 'anonymous';
   }

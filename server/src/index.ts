@@ -3,6 +3,7 @@ import type { Context, Next } from 'hono';
 import { serve } from '@hono/node-server';
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+import { resolvePathmoraUser } from './pathmoraIdp';
 import {
   createUser,
   countUsers,
@@ -36,6 +37,8 @@ import { registerTtsRoutes, ttsProxyEnabled, ossEnabled } from './tts';
 import { registerEdgeTtsRoutes } from './ttsEdge';
 import { edgeTtsEnabled, warmEdgeVoices } from './edgeTts';
 import { registerDictRoutes, dictEnabled } from './dict';
+import { registerTranslateRoutes } from './translate';
+import { registerLearnRoutes } from './learn';
 
 type Env = { Variables: { user: UserRow } };
 
@@ -130,12 +133,9 @@ const genToken = (): string => randomBytes(24).toString('base64url');
 
 // CORS（匿名 token，无 cookie，默认 `*`；生产可收紧为 CORS_ORIGIN）
 app.use('*', async (c: Context<Env>, next: Next) => {
-  // 两个公开只读端点对任意来源开放：
-  //  - /dict/*  全部 Pathmora 产品共用同一词典服务（查词无 cookie、无敏感数据）
-  //  - /tts/edge 纯静态 Reader 在别的域名、无登录态，必须放行
-  // 其余接口仍收紧到 CORS_ORIGIN。
-  const openOrigin = c.req.path.startsWith('/dict/') || c.req.path === '/tts/edge';
-  c.header('Access-Control-Allow-Origin', openOrigin ? '*' : CORS_ORIGIN);
+  // `/tts/edge` 是给纯静态 Reader（另一个域名，无登录态）用的公开端点，必须放行任意来源；
+  // 其余接口沿用 CORS_ORIGIN（生产可收紧）
+  c.header('Access-Control-Allow-Origin', (c.req.path === '/tts/edge' || c.req.path.startsWith('/translate') || c.req.path.startsWith('/dict/') || c.req.path.startsWith('/learn/') || c.req.path.startsWith('/auth/') || c.req.path.startsWith('/tts/audio')) ? '*' : CORS_ORIGIN);
   c.header('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
   c.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   // 注意：必须用 c.body() 而非 new Response()——后者不会带上 c.header() 设置的 CORS 头
@@ -147,7 +147,9 @@ app.use('*', async (c: Context<Env>, next: Next) => {
 const auth = async (c: Context<Env>, next: Next) => {
   const authz = c.req.header('Authorization') || '';
   const token = authz.replace(/^Bearer\s+/i, '').trim();
-  const user = token ? getUserByToken(token) : undefined;
+  let user = token ? getUserByToken(token) : undefined;
+  // 统一身份：本地 token 未命中时信任 pathmora 账号（pathmora 为准）。
+  if (!user && token) user = await resolvePathmoraUser(token);
   if (!user) return c.json({ error: 'unauthorized' }, 401);
   c.set('user', user);
   await next();
@@ -341,6 +343,8 @@ registerEdgeTtsRoutes(app, { clientIp, rateLimited: rateLimitedEdge });
 
 // 在线词典（公开只读）：查词不再调大模型；数据来自 scripts/build-dict-db.mjs
 registerDictRoutes(app, { clientIp });
+registerTranslateRoutes(app, { clientIp });
+registerLearnRoutes(app, { auth });
 
 // 连胜排行榜（公开，无需鉴权）：按 streak 降序
 app.get('/leaderboard', (c) => {

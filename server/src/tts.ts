@@ -248,7 +248,8 @@ export const registerTtsRoutes = (app: Hono<any>, deps: TtsRouteDeps): void => {
     const text = String(c.req.query('text') || '').slice(0, 500);
     const voice = String(c.req.query('voice') || '').slice(0, 32);
     if (!text) return c.json({ error: 'text required' }, 400);
-    const hit = await readTtsAudio(text, voice);
+    const ns = String(c.req.query('ns') || 'v1').slice(0, 64);
+    const hit = await readTtsAudio(text, voice, ns);
     // 404 是设计内结果：表示「还没人合成过」，前端据此去调 Qwen
     if (!hit) return c.json({ error: 'not cached', oss: ossEnabled() }, 404);
     return audioResponse(c, hit);
@@ -267,7 +268,8 @@ export const registerTtsRoutes = (app: Hono<any>, deps: TtsRouteDeps): void => {
     const audio = src ? await pullUpstream(src) : b64 ? decodeBase64Audio(b64, body?.contentType) : null;
     if (!audio) return c.json({ error: '无法获取音频（仅允许阿里云 OSS/CDN 地址）' }, 400);
 
-    const { stored } = await storeTtsAudio(text, voice, audio.buf, audio.contentType);
+    const ns = String(body?.ns || 'v1').slice(0, 64);
+    const { stored } = await storeTtsAudio(text, voice, audio.buf, audio.contentType, ns);
     // 落盘失败也把字节回给前端：代理本身仍然解决了 CORS，只是这次没存进 OSS
     c.header('X-Tts-Stored', stored ? '1' : '0');
     return audioResponse(c, audio);

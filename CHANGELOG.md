@@ -52,6 +52,12 @@ All notable changes to LinguaFlow are documented here. This project adheres to
 - **Pathmora sentence practice hand-off** (unreleased): `?reader_practice=<uuid>` on the
   online origin renders a standalone rewrite / re-rewrite exercise backed by the
   Pathmora account API, with self-assessment and review-task routing.
+- **Pathmora linked training** (2026-12-08): `?typing_task=` / `?dictation_task=` /
+  `?writing_task=` / `?vocabulary_task=` / `?dialogue_task=` open a standalone practice
+  page for a Pathmora plan item (typing, dictation, short writing, vocabulary recall,
+  three-turn guided dialogue), with an optional English UI (`&ui=en`), drafts kept in
+  `sessionStorage`, an explicit retry when a save is not confirmed, and optional AI
+  feedback on the submitted answer.
 - **Server-side TTS proxy + OSS persistence** (`GET/POST {COMMUNITY_URL}/tts/audio`).
   Qwen's audio CDN answers `ACAO: null`, so the browser could play an audio URL but
   never read its bytes — the cache could only remember a 24-hour presigned link and
@@ -72,6 +78,12 @@ All notable changes to LinguaFlow are documented here. This project adheres to
   missed check silently degraded AI calls to browser-direct and got blocked by CORS.
 
 ### Changed
+- **Server sources are back in the repository** (2026-12-14). `server/src` had drifted
+  from what the production host actually runs: Pathmora identity bridging
+  (`pathmoraIdp.ts`), learning events (`learn.ts`), sentence translation
+  (`translate.ts`) and the matching `db.ts` / `index.ts` / `tts.ts` changes existed only
+  on the server, so deploying from the repo would have silently removed them. The six
+  files were merged back; `server/.env.example` documents the new variables.
 - `fetchQwenTtsUrl` now tries the shared server cache before calling Qwen, and the
   API-key check moved below the cache lookups — cached audio still plays for a user
   who has no Qwen key configured.
@@ -98,6 +110,24 @@ All notable changes to LinguaFlow are documented here. This project adheres to
   The `/llm/chat` relay whitelist forwards both `thinking` and `enable_thinking`.
 
 ### Fixed
+- **Cloud sync no longer uploads every 30 seconds** (2026-12-14). The "only push when
+  something changed" check hashed the whole backup, including `exportedAt`, which is
+  regenerated on every export — so the hash never matched and a signed-in user uploaded
+  the full snapshot twice a minute. The hash now ignores the export timestamp.
+- **API keys are no longer uploaded with the cloud snapshot** (2026-12-14). The backup
+  includes the model settings, so user-entered provider keys were stored in plain text in
+  the server's `sync_data` table. Keys are stripped before upload and the local keys are
+  restored after a pull, so nothing has to be re-entered.
+- **Signing in no longer silently overwrites local data** (2026-12-14). When the cloud
+  and the device hold different snapshots, the app now asks which one to keep and pauses
+  automatic pushing until the choice is made (previously the cloud copy always won).
+- **Error and chat logs no longer carry token fragments** (2026-12-14). Crash reports sent
+  the first 32 characters of the sync token as the user id and chat logs sent the first
+  12; both now send an anonymous id.
+- **Account check works on older browsers** (2026-12-14). `PathmoraAccountGate` used
+  `AbortSignal.any`, missing in Safari < 17.4 and Firefox < 124, which left the whole
+  online app stuck on "could not verify your account". A request timeout now ends in a
+  retryable state instead of an endless loading screen.
 - **Vocabulary review cards can now pronounce the revealed answer** (2026-11-12).
 - **DeepSeek default model was a retired name.** `deepseek-chat` / `deepseek-reasoner`
   were shut down on 2026-07-24, so any DeepSeek call from a fresh install 400'd. The

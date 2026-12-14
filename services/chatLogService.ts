@@ -16,7 +16,8 @@ const getServerUrl = (): string => {
   return (process.env.COMMUNITY_URL || '').trim().replace(/\/+$/, '');
 };
 
-const getAnonId = (): string => {
+/** 匿名标识（合规日志兜底用）：只用来在日志里区分「同一个人」，不含任何账号凭据。 */
+export const getAnonId = (): string => {
   try {
     let id = localStorage.getItem(KEY_ANON);
     if (!id) {
@@ -44,7 +45,8 @@ export const logChat = (entry: { model?: string; prompt: string; response: strin
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify({
-        user: token ? token.slice(0, 12) : getAnonId(), // 兜底标识，服务端优先用 token 解析用户名
+        // 兜底标识只发匿名 ID：绝不把 token 片段写进日志（服务端有 Bearer 时会自己解析用户名）
+        user: getAnonId(),
         module: 'ai',
         model: entry.model || '',
         prompt: entry.prompt.slice(0, MAX_LEN),

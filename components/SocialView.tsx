@@ -28,6 +28,7 @@ import {
   syncToCloud,
   syncFromCloud,
   syncOnLogin,
+  resolveSyncConflict,
   todayString,
   listLeaderboard,
   getAppEdition,
@@ -167,6 +168,35 @@ const SocialView: React.FC<SocialViewProps> = ({ user }) => {
     setMsg(null);
   };
 
+  // 登录 / 注册后的同步收尾：云端与本机各有一份不同数据时先让用户选，再继续
+  const finishLoginSync = async (okText: string) => {
+    const result = await syncOnLogin();
+    if (result === 'conflict') {
+      const useCloud = window.confirm(
+        '云端和这台设备各有一份不同的学习数据，只能保留一份。\n\n「确定」= 用云端数据覆盖本机\n「取消」= 用本机数据覆盖云端'
+      );
+      try {
+        await resolveSyncConflict(useCloud ? 'cloud' : 'local');
+      } catch (e) {
+        setMsg({ kind: 'err', text: e instanceof Error ? e.message : '处理失败，请重试' });
+        return;
+      }
+      setMsg({ kind: 'ok', text: useCloud ? '已用云端数据覆盖本机，即将刷新…' : '已用本机数据覆盖云端，即将刷新…' });
+      setTimeout(() => window.location.reload(), 900);
+      return;
+    }
+    if (result === 'restored') {
+      setMsg({ kind: 'ok', text: '已恢复云端数据，即将刷新…' });
+      setTimeout(() => window.location.reload(), 900);
+      return;
+    }
+    await refreshSocial();
+    setMsg({
+      kind: result === 'failed' ? 'err' : 'ok',
+      text: result === 'failed' ? '登录成功，但暂时连不上云端，稍后会自动同步' : okText,
+    });
+  };
+
   const doRegister = async () => {
     setBusy(true);
     setMsg(null);
@@ -174,14 +204,7 @@ const SocialView: React.FC<SocialViewProps> = ({ user }) => {
       const me = await register(nickname.trim(), password, user.learningLanguage);
       setRegistered(true);
       setMyProfile(me);
-      const pulled = await syncOnLogin();
-      if (pulled) {
-        setMsg({ kind: 'ok', text: '已恢复云端数据，即将刷新…' });
-        setTimeout(() => window.location.reload(), 900);
-      } else {
-        await refreshSocial();
-        setMsg({ kind: 'ok', text: '注册成功，本地数据已同步到云端' });
-      }
+      await finishLoginSync('注册成功，本地数据已同步到云端');
     } catch (e) {
       setMsg({ kind: 'err', text: e instanceof Error ? e.message : '注册失败' });
     } finally {
@@ -196,14 +219,7 @@ const SocialView: React.FC<SocialViewProps> = ({ user }) => {
       const me = await login(nickname.trim(), password);
       setRegistered(true);
       setMyProfile(me);
-      const pulled = await syncOnLogin();
-      if (pulled) {
-        setMsg({ kind: 'ok', text: '已恢复云端数据，即将刷新…' });
-        setTimeout(() => window.location.reload(), 900);
-      } else {
-        await refreshSocial();
-        setMsg({ kind: 'ok', text: '登录成功，数据已同步到云端' });
-      }
+      await finishLoginSync('登录成功，数据已同步到云端');
     } catch (e) {
       setMsg({ kind: 'err', text: e instanceof Error ? e.message : '登录失败' });
     } finally {

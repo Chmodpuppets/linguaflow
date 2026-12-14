@@ -193,7 +193,8 @@ export const computeCommonStreak = (
 
 // --- 整包备份（可选，复用 exportAllData / importAllData）---
 export const syncToCloud = async (): Promise<number> => {
-  const data = await exportAllData();
+  // 上传前抹掉 API Key：云端只存「用哪个模型」，密钥永远留在本机
+  const data = buildCloudSyncPayload(await exportAllData());
   const meta = await api<{ ok: boolean; updatedAt: number }>('/sync', {
     method: 'PUT',
     body: JSON.stringify(data),
@@ -205,7 +206,14 @@ export const syncToCloud = async (): Promise<number> => {
 
 export const syncFromCloud = async (): Promise<number> => {
   const meta = await api<{ blob: unknown; updatedAt: number }>('/sync');
+  let localAi: string | null = null;
+  try { localAi = localStorage.getItem(AI_CONFIG_KEY); } catch { /* ignore */ }
   await importAllData(meta.blob);
+  // 云端那份不含 Key：覆盖后把本机原有的 Key 补回去，免得用户每次同步都要重填
+  try {
+    const merged = mergeAiSecrets(localStorage.getItem(AI_CONFIG_KEY), localAi);
+    if (merged) localStorage.setItem(AI_CONFIG_KEY, merged);
+  } catch { /* 存储不可用时保持导入结果 */ }
   const at = meta.updatedAt ?? Date.now();
   localStorage.setItem(KEY_LAST, String(at));
   return at;
@@ -222,40 +230,170 @@ const hashString = (s: string): string => {
 
 let lastPushedHash = '';
 let autoSyncStarted = false;
+// 登录后发现「云端 / 本机各有一份不同数据」时暂停自动推送，等用户选完再恢复。
+// 否则 30 秒定时器会在用户还在犹豫时把本机数据推上去，悄悄覆盖云端。
+let autoPushPaused = false;
+
+type Backup = Awaited<ReturnType<typeof exportAllData>>;
+const AI_CONFIG_KEY = 'linguaflow_ai_config';
+
+/**
+ * 备份里除「导出时间」以外的内容。
+ *
+ * `exportAllData()` 每次都会写新的 `exportedAt`，直接哈希整包的话同一份数据
+ * 每次算出来都不一样 → 「只在有变更时推送」彻底失效，登录用户开着页面就每 30 秒
+ * 全量上传一次（2026-12-14 审查发现）。哈希与对比都必须先剔除这个字段。
+ */
+const stablePart = (data: Backup): Omit<Backup, 'exportedAt'> => {
+  const { exportedAt: _ignored, ...rest } = data;
+  return rest;
+};
+
+/** 内容哈希：同一份数据永远得到同一个值。 */
+export const stableSyncHash = (data: Backup): string => hashString(JSON.stringify(stablePart(data)));
+
+/**
+ * 抹掉模型配置里的 API Key。
+ * 云端只需要知道「用哪个模型」，密钥永远不上传（用户自填的厂商 Key 属于本机）。
+ * 返回 null = 这份配置读不懂，整键不上传（宁可少同步一项，也不把不可读的内容传上去）。
+ */
+export const redactAiSecrets = (raw: string | null): string | null => {
+  if (!raw) return raw;
+  try {
+    const cfg = JSON.parse(raw);
+    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return null;
+    const out: Record<string, unknown> = { ...(cfg as Record<string, unknown>) };
+    // 不按 provider 白名单遍历：以后新增 provider 忘了登记，Key 也会被清掉
+    for (const [key, value] of Object.entries(out)) {
+      if (value && typeof value === 'object' && !Array.isArray(value)
+        && typeof (value as { apiKey?: unknown }).apiKey === 'string') {
+        out[key] = { ...(value as object), apiKey: '' };
+      }
+    }
+    return JSON.stringify(out);
+  } catch {
+    return null;
+  }
+};
+
+/** 云端那份不含 Key：拉取覆盖后，把本机原有的 Key 补回去。 */
+export const mergeAiSecrets = (incoming: string | null, local: string | null): string | null => {
+  if (!incoming || !local) return incoming;
+  let inc: Record<string, unknown>;
+  let loc: Record<string, unknown>;
+  try {
+    inc = JSON.parse(incoming);
+    loc = JSON.parse(local);
+  } catch {
+    return local; // 云端那份读不懂 → 保住本机原配置
+  }
+  if (!inc || typeof inc !== 'object' || Array.isArray(inc)) return local;
+  if (!loc || typeof loc !== 'object' || Array.isArray(loc)) return incoming;
+  const out: Record<string, unknown> = { ...inc };
+  let changed = false;
+  for (const [key, value] of Object.entries(loc)) {
+    const localKey = (value as { apiKey?: unknown } | null)?.apiKey;
+    const target = out[key] as { apiKey?: unknown } | undefined;
+    if (typeof localKey === 'string' && localKey.trim() && target && typeof target === 'object'
+      && !(typeof target.apiKey === 'string' && target.apiKey.trim())) {
+      out[key] = { ...(target as object), apiKey: localKey };
+      changed = true;
+    }
+  }
+  return changed ? JSON.stringify(out) : incoming;
+};
+
+/** 上传给云端的载荷：本地全量备份，但不含任何 API Key。 */
+export const buildCloudSyncPayload = (data: Backup): Backup => {
+  if (!(AI_CONFIG_KEY in data.localStorage)) return data;
+  const next = { ...data.localStorage };
+  const cleaned = redactAiSecrets(next[AI_CONFIG_KEY] ?? null);
+  if (cleaned === null) delete next[AI_CONFIG_KEY];
+  else next[AI_CONFIG_KEY] = cleaned;
+  return { ...data, localStorage: next };
+};
 
 const currentHash = async (): Promise<string> => {
   try {
-    const data = await exportAllData();
-    return hashString(JSON.stringify(data));
+    return stableSyncHash(await exportAllData());
   } catch {
     return '';
   }
 };
 
-// 登录/注册后调用：服务器有数据则拉取恢复（跨设备）；无数据则把本地推上去（首次上传）。
-// 返回是否「拉取并恢复」了服务器数据（调用方据此决定要不要刷新页面）。
-export const syncOnLogin = async (): Promise<boolean> => {
+/**
+ * 登录 / 注册后的同步决策。
+ * - 云端没数据 → 把本机推上去（首次上传）
+ * - 云端有数据、本机是空的（或两份内容一致）→ 拉取恢复
+ * - 云端和本机各有一份**不同**的数据 → 什么都不动，返回 'conflict'，由用户选保留哪份。
+ *   （旧实现无条件「云端覆盖本机」，多设备登录可能把本机新进度冲掉。）
+ * - 网络等错误 → 什么都不动，返回 'failed'（自动推送继续，下次定时器重试）
+ */
+export type LoginSyncResult = 'restored' | 'uploaded' | 'conflict' | 'failed';
+
+const hasLocalData = (): boolean => {
   try {
-    await syncFromCloud();
-    lastPushedHash = await currentHash();
-    return true;
-  } catch (e) {
-    // 仅当「服务器无数据」时把本地推上去；网络等其它错误不动，避免覆盖服务器
-    if (e instanceof Error && /no data/i.test(e.message)) {
-      try {
-        await syncToCloud();
-      } catch {
-        /* ignore */
-      }
-    }
-    lastPushedHash = await currentHash();
+    return !!localStorage.getItem('linguaflow_user');
+  } catch {
     return false;
   }
+};
+
+export const syncOnLogin = async (): Promise<LoginSyncResult> => {
+  let snapshot: { blob: unknown; updatedAt: number } | null = null;
+  try {
+    snapshot = await api<{ blob: unknown; updatedAt: number }>('/sync');
+  } catch (e) {
+    if (!(e instanceof Error && /no data/i.test(e.message))) {
+      // 网络等其它错误：不动任何数据，也不暂停自动推送（下次定时器会重试）
+      lastPushedHash = await currentHash();
+      return 'failed';
+    }
+  }
+
+  if (!snapshot) {
+    try {
+      await syncToCloud();
+    } catch {
+      /* ignore */
+    }
+    lastPushedHash = await currentHash();
+    return 'uploaded';
+  }
+
+  if (hasLocalData()) {
+    try {
+      const localHash = stableSyncHash(buildCloudSyncPayload(await exportAllData()));
+      const cloud = snapshot.blob as Backup;
+      const cloudHash = cloud && typeof cloud === 'object' && cloud.localStorage
+        ? stableSyncHash(cloud)
+        : '';
+      if (!cloudHash || cloudHash !== localHash) {
+        autoPushPaused = true; // 用户选之前不许自动推送，否则会悄悄覆盖云端
+        return 'conflict';
+      }
+    } catch {
+      /* 本机数据读不出来 → 按「本机为空」处理，直接恢复云端 */
+    }
+  }
+
+  await syncFromCloud();
+  lastPushedHash = await currentHash();
+  return 'restored';
+};
+
+/** 用户在冲突提示里选好之后调用：保留云端（覆盖本机）或保留本机（覆盖云端）。 */
+export const resolveSyncConflict = async (choice: 'cloud' | 'local'): Promise<void> => {
+  if (choice === 'cloud') await syncFromCloud();
+  else await syncToCloud();
+  lastPushedHash = await currentHash();
+  autoPushPaused = false;
 };
 
 // 数据变更后自动推送（幂等：仅当内容哈希变化才推）
 export const pushIfDirty = async (): Promise<void> => {
   if (!isRegistered()) return; // 未登录不推送
+  if (autoPushPaused) return; // 登录时发现两份数据冲突，等用户决定
   try {
     const hash = await currentHash();
     if (hash && hash !== lastPushedHash) {

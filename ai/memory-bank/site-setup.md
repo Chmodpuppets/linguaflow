@@ -2,24 +2,27 @@
 
 > 本文件是 LinguaFlow 的**唯一事实来源 (single source of truth)**。
 > 任何新需求先更新此处，再由 PM 拆成任务。未经写入本文件的"需求"视为未确认范围。
-> 最后更新：2026-10-15（「学习搭子」立项：打破「无后端」约束，方向定为**多邻国式「一起连胜」异步社交**，无 AI、非实时）
+> 最后更新：2026-12-14（代码审查后校正：services 数量、TTS 默认链路、STT 已移除、Pathmora 账号门与联动练习、云同步不含 API Key）
+> 上一次基线：2026-10-15（「学习搭子」立项：打破「无后端」约束，方向定为**多邻国式「一起连胜」异步社交**，无 AI、非实时）
 
 ## 1. 一句话定位
 LinguaFlow 是一套以「输出驱动 (Mastery via Output)」为核心的多语言沉浸式学习 Web 应用——逼用户真的去说、写、用，而非背单词。当前已实现 **22 个导航模块 / 11 种语言**，覆盖「输入 → 输出 → 复习 → 社交 → 复盘」完整闭环。
 
 ## 2. 当前状态（事实基线，来自代码 + 文档交叉核对）
-- 形态：**纯前端为主**，所有学习数据存浏览器本地（localStorage + IndexedDB）。自 2026-10-15 起新增**可选轻后端社交**（`server/`，Hono + SQLite，无 AI、非实时）：`server/` 只存最小社交数据（昵称 / 好友关系 / streak），支撑「学习搭子一起连胜」；另保留可选整包备份（手动触发）。不配置服务器 = 现有纯本地模式，功能不降级。
+- 形态：**纯前端为主**，所有学习数据存浏览器本地（localStorage + IndexedDB）。自 2026-10-15 起新增**可选轻后端**（`server/`，Hono + SQLite，无 AI、非实时）：社交数据（昵称 / 好友关系 / streak）+ 可选整包备份；2026-11 起扩展出 LLM 中转（白名单域名）、离线词典查询、TTS 音频代理（部署方自己的 OSS）、Pathmora 统一身份、学习事件上报（`/learn/*`）与整句翻译（`/translate`）。不配置服务器 = 现有纯本地模式，功能不降级。
+  - **云同步口径（2026-12-14 起）**：上传前剥离 API Key（只同步模型名 / 端点），拉取后把本机 Key 补回；登录时云端与本机数据不一致会先让用户选，不再静默覆盖。
 - 技术栈：React 19 + TypeScript + Vite 6 + Tailwind CSS（深色霓虹主题）+ lucide-react。
-- AI 接入：前端直连大模型 OpenAI 兼容接口，统一封装于 `services/aiService.ts`（services 现 12 文件：aiService / storageService / communityService / customDirectionService / moderationService / chatLogService / errorReporter / bookImport / ttsCache / romajiKana / scriptTransliterate / textUtils）。
+- AI 接入：前端直连大模型 OpenAI 兼容接口，统一封装于 `services/aiService.ts`（`services/` 现 24 个文件，另有 storageService / communityService / serverBridge / moderationService / chatLogService / errorReporter / dictionary / 各类 tts 缓存等）。
   - **密钥模型（2026-10-23 起，重要）**：**生产构建不内置任何 API Key**（`vite.config.ts` 在 `production`/`online` 模式把 QWEN/OPENROUTER/GLM/MODERATION 的 Key 全部清空）；`.env` 仅对 `npm run dev` 生效。**五家 provider（GLM / Qwen / OpenRouter / DeepSeek / 自定义）都支持用户在「模型设置」里自填 baseUrl + 模型名 + Key**；无 Key 时 AI 调用抛明确引导，对话台欢迎区会展示免费额度申请引导（GLM / 阿里云百炼 / OpenRouter）。
   - 默认 provider：**智谱 GLM（`glm-4-flash`）**。原 OpenRouter `stealth/ox-alpha` 已于 2026-10 测试期结束（404），正式名 `z-ai/glm-5.3-flash`，仅在用户自填 OpenRouter Key 时使用。（`GLM-4.7-Flash` 是推理模型，短输出正文为空，勿作默认）
   - 任务路由：fast 任务走 GLM / DeepSeek / Qwen，reason 任务走 OpenRouter / DeepSeek（有 Key 时）。**Gemini 已迁出**（无独立 geminiService，旧引用已清除）。**5xx/上游不可达也会触发 provider 回落**（2026-10-25 修，见 `serverError()`）。
   - **阅读意群/难词（2026-11-10 起）**：改「每页手动触发」——面板不再一进页面自动调用、也不再静默预取下一页；未点按钮时零请求、零 token，`ReadingStudioPanel` 用 `approvedKey === cacheKey` 判定（翻页即失效，做到每页都需同意）。该任务固定**优先 DeepSeek `deepseek-flash`（V4.1 Flash）**，无 Key 时回落 fast 档；DeepSeek 官方端点额外发 `thinking: disabled`（经 `/llm/chat` 白名单透传），避免短 JSON 活被思考模式拖慢。DeepSeek 旧模型名 `deepseek-chat` / `deepseek-reasoner` 已下线，读取配置时自动迁移。
   - **合规（代码层已落地）**：① AI 生成内容显式标识 `AIBadge`（GB 45438—2025，铺在对话台 / 剧情对话 / 墨程 / 写作树 / 写作工坊）；② 内容安全 `moderationService`（本地拦截词可配 + 可选远端审核，AI 输入输出双向；默认放行、远端失败不阻断）；③ 账号注销 + 对话日志留存 180 天 + 隐私政策/用户协议（`docs/privacy.md` / `docs/terms.md`）。
-  - TTS：走 Qwen `qwen3-tts-flash`（单模型覆盖中/英/日/韩/俄等多语种）；失败时回退浏览器 Web Speech。英文单词另路由有道 dictvoice。
-  - STT：DashScope Paraformer-v2（录音转写接 API 已回退，仅保留本地录音回放；公网 CORS 已知限制）
+  - TTS：**线上版优先 Azure Neural（Edge 免费端点，服务端合成，无需 Key）** → 不可用时回退 Qwen `qwen3-tts-flash`（用户自己的 Key）→ 浏览器 Web Speech；英文单词另走词库真人录音 / 有道 dictvoice。
+  - STT：**已移除，不再恢复**（只保留本地录音回放；曾因公网 CORS 受限回退）。
 - 模块（22 个，与 `constants.tsx` 的 `NAV_ITEMS` 逐项一致）：**对话** / 今日 / 剧情对话 / 打字闯关 / **书架 Books** / **学习书库** / 写作树 / 作文流水线 / 写作工坊 / 记忆库 / 词汇 / 错题本 / **错误模式引擎** / 作品集 / 写作趋势 / 文字特训 / 墨程 / 内容仓库 / 导入 / **歌曲跟打 SongLab** / 学习搭子 / 我的资料。
   - 非导航项，勿计入模块数：`引导写作`（`GuidedWritingView`，「写作工坊」的子标签）、`登录页`（`LoginView`，未登录时全屏占位）、`水平测试`（`AppMode.Assessment`，首次引导流程）。
+  - **Pathmora 独立入口（2026-12 起，仅 `linguaflow.pathmora.cn`）**：整站先过 `PathmoraAccountGate` 账号校验；`?reader_practice=<uuid>` 句子改写、`?typing_task=` / `?dictation_task=` / `?writing_task=` / `?vocabulary_task=` / `?dialogue_task=` 联动练习（`LinkedTypingPractice`）走 Pathmora 账号与接口，不写本地学习数据。
 - 支持 **11 种语言**任意组合母语 / 目标语（含表意文字语言自动附罗马音 / 拼音 / 注音）。
 - UI：暗夜霓虹重设计已完成（框架层 + 全组件 Wave 0–4，玻璃拟态 + 极光背景 + 流光动效，`prefers-reduced-motion` 自动降级）。
 - 进度系统：XP（每 500 升一级，统一 `getLevelInfo(xp)` 计算，已修复原 `xp%100` 漂移 bug）、CEFR 等级、连续打卡 Streak、打字 14 关解锁。
@@ -34,8 +37,7 @@ LinguaFlow 是一套以「输出驱动 (Mastery via Output)」为核心的多语
 ## 4. 明确的范围边界
 - ✅ 浏览器内可用；localStorage 持久化；内容仓库 JSON 导入导出（自建素材接入训练）。
 - ✅ 可选轻后端社交（学习搭子「一起连胜」：昵称 + 好友码 + 多好友 + 共同连胜天数 + 提醒；非实时）；可选整包备份（手动触发）；核心学习功能仍本地、离线可用。
-- ⚠️ 公网部署下 STT 受 CORS 限制（已知限制，需用户自建代理）。
-- ⚠️ 录音转写 API 路径已回退为本地回放（避免 CORS 失败影响核心体验）。
+- ⚠️ STT / 录音转写已移除（不恢复）；只保留本地录音回放。
 
 ## 5. 目标用户
 - 认真学一门外语的成人（N5 到 B2 均可）。

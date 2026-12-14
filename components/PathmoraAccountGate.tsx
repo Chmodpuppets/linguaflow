@@ -13,22 +13,34 @@ export default function PathmoraAccountGate({ children, english = false, recheck
 
   useEffect(() => {
     let pending: AbortController | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
     async function verify() {
       if (pending) return;
       const controller = new AbortController();
       pending = controller;
+      // 10 秒超时用「自己的定时器 + 标记」实现，不用 AbortSignal.any：
+      // Safari < 17.4 / Firefox < 124 没有这个 API，会直接抛错 → 整个线上版卡在「无法验证账号」。
+      // 超时必须落到 'unavailable'（可重试），不能停在 'loading'。
+      let timedOut = false;
+      timer = setTimeout(() => { timedOut = true; controller.abort(); }, 10000);
+      // 请求被取消时：若是超时 → 显示「无法验证，可重试」；若是卸载 / 切后台 → 什么都不做
+      const cancelled = () => {
+        if (!controller.signal.aborted) return false;
+        if (timedOut) setStatus('unavailable');
+        return true;
+      };
       setStatus('loading');
       try {
         const response = await fetch('https://pathmora.cn/api/product-account/me', {
           credentials: 'include',
           cache: 'no-store',
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+          signal: controller.signal,
         });
-        if (controller.signal.aborted) return;
+        if (cancelled()) return;
         if (response.ok) {
           const { user } = await response.json();
-          if (controller.signal.aborted) return;
+          if (cancelled()) return;
           if (!Number.isSafeInteger(user?.id) || user.id <= 0) throw Error('Invalid account');
           setAccount(user.id);
           setStatus('allowed');
@@ -39,8 +51,9 @@ export default function PathmoraAccountGate({ children, english = false, recheck
           setStatus('unavailable');
         }
       } catch {
-        if (!controller.signal.aborted) setStatus('unavailable');
+        if (timedOut || !controller.signal.aborted) setStatus('unavailable');
       } finally {
+        clearTimeout(timer);
         if (pending === controller) pending = null;
       }
     }
@@ -70,6 +83,7 @@ export default function PathmoraAccountGate({ children, english = false, recheck
       document.addEventListener('visibilitychange', visibilityChanged);
     }
     return () => {
+      clearTimeout(timer);
       pending?.abort();
       window.removeEventListener('focus', verifyWhenVisible);
       window.removeEventListener('pageshow', pageShown);
